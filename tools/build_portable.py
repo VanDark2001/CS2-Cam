@@ -18,14 +18,9 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON_URL = 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip'
 PYTHON_MD5 = 'fe8ef205f2e9c3ba44d0cf9954e1abd3'
-APP_FILES = ['main.cjs', 'preload.cjs', 'portable-runtime.cjs', 'backend-build.cjs', 'package.json', 'updater.cjs', 'release-config.json', 'install-update.ps1', 'assets/app-icon.ico', 'assets/app-icon.png']
-ROOT_SCRIPTS = ['demoparser2_mysql.py', 'team_names.py', 'flash_blinds.py', 'replay_positions.py', 'replay_effects.py', 'db_schema.py', 'match_scoring.py', 'steam_avatar_scraper.py', 'requirements.txt', 'sqlite_schema.sql', 'sqlite_schema_v2.sql']
-POV_FILES = ['export_single_pov.ps1', 'hlae_wrapper.ps1', 'hlae_wrapper.py', 'batch_capture.js', 'recording_profile.py', 'capture_monitor.py']
-
-
-def document_path(name):
-    local = ROOT / 'docs' / name
-    return local if local.is_file() else ROOT / name
+APP_FILES = ['main.cjs', 'open-in-game.cjs', 'window-size.cjs', 'tool-downloads.json', 'settings-actions.cjs', 'preload.cjs', 'portable-runtime.cjs', 'backend-build.cjs', 'package.json', 'updater.cjs', 'release-config.json', 'install-update.ps1', 'assets/app-icon.ico', 'assets/app-icon.png']
+ROOT_SCRIPTS = ['db_schema.py', 'match_scoring.py', 'steam_avatar_scraper.py', 'requirements.txt', 'sqlite_schema.sql', 'sqlite_schema_v2.sql']
+POV_FILES = ['export_single_pov.ps1', 'hlae_wrapper.ps1', 'hlae_wrapper.py', 'batch_capture.js', 'open_demo.py', 'open_demo.js', 'recording_profile.py', 'capture_monitor.py']
 
 
 def copy_file(source, destination):
@@ -50,19 +45,38 @@ def find(command):
     return Path(result).resolve()
 
 
-def manifest(app,version):
-    entries=[]
-    for file in sorted(app.rglob('*')):
-        if file.is_file() and file.name!='update-manifest.json':
-            relative=file.relative_to(app).as_posix()
-            if any(part.lower() in {'data','uploads','avatars','pov-output'} for part in file.relative_to(app).parts):raise RuntimeError('Personal data in release: '+relative)
-            if file.name.lower() in {'hlae.exe','ffmpeg.exe','ffprobe.exe'} or file.suffix.lower() in {'.dem','.sqlite3','.log'}:raise RuntimeError('Test tool/data in release: '+relative)
-            entries.append({'path':relative,'sha256':hashlib.file_digest(file.open('rb'),'sha256').hexdigest()})
-    (app/'update-manifest.json').write_text(json.dumps({'product':'CS2 Cam','version':version,'files':entries},indent=2),encoding='utf-8')
+def copy_go_licenses(destination):
+    directory = ROOT / 'tools/replay_positions'
+    # Read the production dependency graph, not unused module test/example
+    # dependencies. A completed local build can supply this fully offline.
+    metadata = subprocess.check_output([str(find('go')), 'list', '-deps', '-json', '.'], cwd=directory, text=True, encoding='utf-8')
+    decoder = json.JSONDecoder()
+    modules = []
+    seen = set()
+    while metadata.strip():
+        package, end = decoder.raw_decode(metadata.lstrip())
+        metadata = metadata.lstrip()[end:]
+        module = package.get('Module')
+        if not module or module['Path'] in seen:
+            continue
+        seen.add(module['Path'])
+        modules.append({key: module[key] for key in ('Path', 'Version', 'Sum') if key in module})
+        if module.get('Dir') and not module.get('Main'):
+            for source in Path(module['Dir']).iterdir():
+                if source.is_file() and source.name.upper().startswith(('LICENSE', 'LICENCE', 'COPYING', 'NOTICE', 'AUTHORS')):
+                    target = destination / module['Path'].replace('/', '_') / source.name
+                    copy_file(source, target)
+                    # Do not carry the module cache's read-only Windows flag.
+                    target.chmod(0o644)
+    goroot = Path(subprocess.check_output([str(find('go')), 'env', 'GOROOT'], text=True).strip())
+    copy_file(goroot / 'LICENSE', destination / 'go-runtime-LICENSE')
+    destination.mkdir(parents=True, exist_ok=True)
+    (destination / 'modules.json').write_text(json.dumps(modules, indent=2), encoding='utf-8')
 
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument('--mysql-home', type=Path, help='Legacy option; unused by SQLite builds')
     ap.add_argument('--hlae-home', type=Path, help='Optional HLAE directory. Omit to ship a statistics-only package and configure recording tools in Settings.')
     ap.add_argument('--java-home', type=Path)
     ap.add_argument('--ffprobe', type=Path)
@@ -109,6 +123,7 @@ def main():
     # Leave default_app.asar unused: resources/app/package.json selects our application.
     resources = app_dir / 'resources'
     run([str(find('node')), str(ROOT / 'electron/app-icon.cjs'), str(app_dir / 'CS2 Cam.exe')], ROOT)
+    run([str(find('node')), str(ROOT / 'electron/app-version.cjs'), str(app_dir / 'CS2 Cam.exe')], ROOT)
     for name in APP_FILES:
         copy_file(ROOT / 'electron' / name, resources / 'app' / name)
     project = resources / 'project'
@@ -117,15 +132,15 @@ def main():
     for name in ROOT_SCRIPTS:
         copy_file(ROOT / name, project / name)
     for name in ['GAME_ASSETS.md', 'STATISTICS_RULES.md', 'PORTABLE_THIRD_PARTY.md']:
-        copy_file(document_path(name), project / 'docs' / name)
+        copy_file(ROOT / 'docs' / name, project / 'docs' / name)
     for name in POV_FILES:
         copy_file(ROOT / 'tools/pov' / name, project / 'tools/pov' / name)
     for name in ['record_worker.py', 'portable_database.py']:
         copy_file(ROOT / 'tools' / name, project / 'tools' / name)
     exporter = ROOT / 'tools/replay_positions/replay_positions.exe'
-    if not exporter.is_file():
-        run([str(find('go')), 'build', '-o', str(exporter), '.'], exporter.parent)
+    run([str(find('go')), 'build', '-o', str(exporter), '.'], exporter.parent)
     copy_file(exporter, project / 'tools/replay_positions/replay_positions.exe')
+    copy_go_licenses(resources / 'licenses/go')
 
     runtime = resources / 'runtime'
     print('Preparing bundled Java, Python, SQLite and HLAE...', flush=True)
@@ -144,9 +159,10 @@ def main():
         archive.extractall(python)
     (python / 'python312._pth').write_text('python312.zip\n.\nLib/site-packages\n../../project\n../../project/tools/pov\nimport site\n', encoding='utf-8')
     source_packages = Path(sys.prefix) / 'Lib/site-packages'
-    # Use the exact locally verified parser dependency set, with its dist-info/licenses.
+    # Demo parsing uses Go. The Python capture monitor only needs websockets;
+    # keep its metadata/licenses and avoid bundling a second demo parser.
     for child in source_packages.iterdir():
-        if child.name.startswith(('pip', 'vpk')) or child.name == '__pycache__':
+        if child.name != 'websockets' and not child.name.startswith('websockets-'):
             continue
         destination = python / 'Lib/site-packages' / child.name
         if child.is_dir():
@@ -158,7 +174,7 @@ def main():
             copy_file(source, python / source.name)
             copy_file(source, runtime / 'java/bin' / source.name)
     # Confirm this Python does not depend on sys.base_prefix, PATH or the build venv.
-    run([str(python / 'python.exe'), '-c', 'import demoparser2,pandas,numpy,pyarrow,polars,sqlite3,websockets,db_schema; print("Bundled Python imports OK")'], output)
+    run([str(python / 'python.exe'), '-B', '-c', 'import sqlite3,websockets,db_schema; print("Bundled Python support tools OK; Demo parser is Go")'], output)
     if args.hlae_home:
         copy_tree(args.hlae_home, runtime / 'hlae')
         copy_file(ffprobe, runtime / 'hlae/ffmpeg/bin/ffprobe.exe')
@@ -166,14 +182,15 @@ def main():
         if ffprobe_notice.exists():
             copy_file(ffprobe_notice, runtime / 'hlae/ffmpeg/FFPROBE-LICENSE')
     licenses = resources / 'licenses'
-    copy_file(document_path('PORTABLE_THIRD_PARTY.md'), licenses / 'THIRD-PARTY.md')
-    copy_file(document_path('CS2_CAM_QUICK_START.md'), app_dir / '使用说明.md')
+    copy_file(ROOT / 'docs/PORTABLE_THIRD_PARTY.md', licenses / 'THIRD-PARTY.md')
+    copy_file(ROOT / 'docs/CS2_CAM_QUICK_START.md', app_dir / '使用说明.md')
     version = json.loads((ROOT / 'electron/package.json').read_text(encoding='utf-8'))['version']
     info = {'version': version, 'product': 'CS2 Cam', 'platform': 'win32-x64', 'build': build_id,
             'python': '3.12.10', 'database': 'SQLite', 'dataDirectory': 'data',
             'recordingTools': bool(args.hlae_home),
             'sources': {'python': PYTHON_URL, 'sqlite': 'https://www.sqlite.org/', 'hlae': 'https://github.com/advancedfx/advancedfx/releases/tag/v2.192.5', 'ffmpeg': 'https://github.com/BtbN/FFmpeg-Builds/releases'}}
     (resources / 'portable.json').write_text(json.dumps(info, indent=2), encoding='utf-8')
+    from assemble_release import manifest
     manifest(app_dir, version)
     run([str(runtime / 'java/bin/java.exe'), '-version'])
     if args.hlae_home:

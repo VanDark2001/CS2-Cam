@@ -1,8 +1,43 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { replayCountdown, replayFreezeEnd } from './replayClock.js'
+import { replayCountdown, replayFreezeEnd, replaySampleRequestTick, replayPauseTarget } from './replayClock.js'
+
+test('verified Cache timeout skips only excess freeze time and preserves normal 20 seconds', () => {
+  const span={source:'network:CCSGameRules',start_tick:20798,end_tick:23317,freeze_end_tick:24597,normal_freeze_seconds:20}
+  const data={startTick:20798,endTick:34000,tickRate:64,globalTick:20798,events:[{type:'replay_pause_skip',data:JSON.stringify(span)}]}
+  assert.equal(replayPauseTarget(data),23317)
+  assert.equal(replayPauseTarget(data,23317),null)
+  for(const patch of [{source:'estimate'},{normal_freeze_seconds:15},{end_tick:40000},{freeze_end_tick:0}]) assert.equal(replayPauseTarget({...data,events:[{type:'replay_pause_skip',data:{...span,...patch}}]}),null)
+  assert.equal(replayPauseTarget({...data,events:[]}),null)
+})
+
+test('terminal sampling bypasses the cached pre-end frame for every four-tick alignment', () => {
+  for (const end of [4780, 4781, 4782, 4783]) {
+    const cache = new Map()
+    const service = tick => {
+      const key = Math.floor(tick / 4)
+      if (!cache.has(key)) cache.set(key, Math.min(end, tick))
+      return cache.get(key)
+    }
+    service(end - 1)
+    const request = replaySampleRequestTick(end, end)
+    assert.equal(service(request), end)
+    assert.equal(replaySampleRequestTick(end - 1, end), end - 1)
+    assert.equal(replaySampleRequestTick(0, end), 0)
+  }
+})
 
 const replay = { startTick: 1182, globalTick: 1316, roundEndTick: 4332, endTick: 4780, tickRate: 64, events: [] }
+
+test('real bomb explosion overrides remaining timer, stays at end, and seeking restores countdown', () => {
+  const data={...replay,events:[{type:'bomb_exploded',tick:4200}]}
+  assert.equal(replayCountdown({...data,globalTick:4199},{bomb:true,bombRemaining:3}).text,'爆炸 0:03')
+  assert.deepEqual(replayCountdown({...data,globalTick:4200},{bomb:true,bombRemaining:3}),{text:'炸弹已爆炸',bomb:false,exploded:true})
+  assert.equal(replayCountdown({...data,globalTick:4780}).text,'炸弹已爆炸')
+  assert.equal(replayCountdown({...data,globalTick:4199},{bomb:true,bombRemaining:3}).text,'爆炸 0:03')
+  assert.equal(replayCountdown({...data,events:[{type:'bomb_exploded',tick:1181}]}).exploded,undefined)
+  assert.equal(replayCountdown({...data,globalTick:4200},{loading:true}).text,'加载中')
+})
 
 test('Ancient first-round freeze event equal to origin overrides an old fabricated 15 seconds', () => {
   const data = { ...replay, freezeEndTick: 2142, events: [{ type: 'round_freeze_end', tick: 1182 }] }

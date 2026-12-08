@@ -57,8 +57,17 @@ const closeTitleEditor = event => { if (editingTitle.value && !event?.target?.cl
 const imported = event => load(event.detail, true)
 onMounted(() => { document.addEventListener('pointerdown', closeTitleEditor); window.addEventListener('cs2-match-imported', imported); window.addEventListener('cs2-match-titles-changed', refreshMatchTitles) })
 onUnmounted(() => { document.removeEventListener('pointerdown', closeTitleEditor); window.removeEventListener('cs2-match-imported', imported); window.removeEventListener('cs2-match-titles-changed', refreshMatchTitles) })
-const teamNumbers = computed(() => [...new Set(players.value.map(player => player.teamNumber).filter(value => value != null))].sort((a, b) => b - a))
-const groups = computed(() => [{ name: 'A组', rows: players.value.filter(player => player.teamNumber === teamNumbers.value[0]) }, { name: 'B组', rows: players.value.filter(player => player.teamNumber === teamNumbers.value[1]) }])
+const teamNumbers = computed(() => [...new Set(players.value.map(player => Number(player.teamNumber)).filter(value => value === 2 || value === 3))].sort((a, b) => b - a))
+const groups = computed(() => teamNumbers.value.map((teamNumber, index) => {
+  const name = active.value?.teamNames?.[String(teamNumber)]
+  const scores = scoreValues(active.value?.score)
+  return {
+    teamNumber,
+    name: typeof name === 'string' && name.trim() ? name.trim() : index === 0 ? 'A组' : 'B组',
+    score: scores.length === 2 ? scores[teamNumber === 3 ? 0 : 1] : null,
+    rows: players.value.filter(player => Number(player.teamNumber) === teamNumber)
+  }
+}))
 const killRanking = computed(() => [...players.value].sort((a, b) => Number(b.kills || 0) - Number(a.kills || 0)))
 const matchChartOption = computed(() => ({
   color: ['#c6ca4c', '#4c8de8'], tooltip: { ...tooltipStyle, trigger: 'axis' },
@@ -119,7 +128,7 @@ function expandedMetrics(player) {
         <section class="hero">
           <div class="match-heading">
             <div class="eyebrow">MATCH OVERVIEW · {{ active.tickRate }} TICK</div>
-            <div class="match-title-slot"><Transition name="title-editor" mode="out-in" @after-enter="focusTitleEditor"><div v-if="editingTitle" key="editor" class="match-title-edit"><input v-model="titleDraft" maxlength="120" aria-label="比赛记录标题" @keyup.enter="saveTitle" @keyup.esc="editingTitle=false"></div><h1 v-else key="title" class="editable-match-title" title="点击修改比赛标题" @click="editTitle">{{ displayTitle(active) }} <strong v-if="scoreValues(active.score).length===2" class="hero-score"><span :class="scoreTone(active.score,0)">{{ scoreValues(active.score)[0] }}</span><i>:</i><span :class="scoreTone(active.score,1)">{{ scoreValues(active.score)[1] }}</span></strong></h1></Transition></div>
+            <div class="match-title-slot"><Transition name="title-editor" mode="out-in" @after-enter="focusTitleEditor"><div v-if="editingTitle" key="editor" class="match-title-edit"><input v-model="titleDraft" maxlength="120" aria-label="比赛记录标题" @keyup.enter="saveTitle" @keyup.esc="editingTitle=false"></div><h1 v-else key="title" class="editable-match-title" title="点击修改比赛标题" @click="editTitle"><span class="match-title-text">{{ displayTitle(active) }}</span> <strong v-if="scoreValues(active.score).length===2" class="hero-score"><span :class="scoreTone(active.score,0)">{{ scoreValues(active.score)[0] }}</span><i>:</i><span :class="scoreTone(active.score,1)">{{ scoreValues(active.score)[1] }}</span></strong></h1></Transition></div>
             <p>{{ active.map }} <i>·</i> {{ matchTime(active.date,active.dateSource) }} <i>·</i> {{ active.server }}</p>
           </div>
           <span class="match-stream-label" aria-hidden="true">01 / MATCH DATA</span>
@@ -138,7 +147,7 @@ function expandedMetrics(player) {
       <Transition name="analysis-slide" mode="out-in" @before-leave="retainAnalysisHeight" @after-enter="retainAnalysisHeight" appear>
       <div :key="`${active?.id || 'empty'}-${tab}`" class="match-analysis-pane">
       <div v-if="loading" class="state">正在读取比赛数据…</div><div v-else-if="error" class="state error">{{ error }}</div>
-      <template v-else-if="active&&tab==='overview'"><section class="card"><div class="card-head"><h2>玩家表现</h2><span>点击卡片展开当局数据；点击头像进入玩家个人数据</span></div><div class="table"><div class="tr th"><span>玩家</span><span>K / A / D</span><span>ADR</span><span>爆头率</span><span>爆头</span><span>Rating</span><span>WE ⓘ</span></div><template v-for="(group,groupIndex) in groups" :key="group.name"><div class="team-title"><strong>{{ group.name }}</strong><b v-if="scoreValues(active.score).length===2">{{ scoreValues(active.score)[groupIndex] }}</b></div><template v-for="(player,index) in group.rows" :key="player.steamid"><div class="tr player-link" :class="{expanded:expandedPlayer===String(player.steamid)}" role="button" tabindex="0" @click="togglePlayerRow(player)" @keydown.enter.prevent="togglePlayerRow(player)"><span class="player"><em :class="{gold:index===0}">{{ index+1 }}</em><span class="player-avatar-link" title="打开玩家个人数据" @click.stop="openPlayer(player)"><PlayerAvatar :steamid="player.steamid" :name="player.name"/></span><b>{{ player.name }}</b></span><span>{{ player.kills }} / {{ player.assists }} / {{ player.deaths }}</span><span :class="{green:player.adr>=100,red:player.adr<60}">{{ player.adr }}</span><span>{{ player.hs }}%</span><span>{{ player.aim }}</span><span class="rating">{{ Number(player.rating||0).toFixed(2) }}</span><span>{{ Number(player.we || 0).toFixed(1) }}</span></div><Transition name="player-expand"><div v-if="expandedPlayer===String(player.steamid)" class="player-expanded"><div v-for="metric in expandedMetrics(player)" :key="metric[0]"><b>{{ metric[1] }}</b><small>{{ metric[0] }}</small></div></div></Transition></template></template></div></section></template>
+      <template v-else-if="active&&tab==='overview'"><section class="card"><div class="card-head"><h2>玩家表现</h2><span>点击卡片展开当局数据；点击头像进入玩家个人数据</span></div><div class="table"><div class="tr th"><span>玩家</span><span>K / A / D</span><span>ADR</span><span>爆头率</span><span>爆头</span><span>Rating</span><span>WE ⓘ</span></div><template v-for="group in groups" :key="group.teamNumber"><div class="team-title"><strong>{{ group.name }}</strong><b v-if="group.score != null">{{ group.score }}</b></div><template v-for="(player,index) in group.rows" :key="player.steamid"><div class="tr player-link" :class="{expanded:expandedPlayer===String(player.steamid)}" role="button" tabindex="0" @click="togglePlayerRow(player)" @keydown.enter.prevent="togglePlayerRow(player)"><span class="player"><em :class="{gold:index===0}">{{ index+1 }}</em><span class="player-avatar-link" title="打开玩家个人数据" @click.stop="openPlayer(player)"><PlayerAvatar :steamid="player.steamid" :name="player.name"/></span><b>{{ player.name }}</b></span><span>{{ player.kills }} / {{ player.assists }} / {{ player.deaths }}</span><span :class="{green:player.adr>=100,red:player.adr<60}">{{ player.adr }}</span><span>{{ player.hs }}%</span><span>{{ player.aim }}</span><span class="rating">{{ Number(player.rating||0).toFixed(2) }}</span><span>{{ Number(player.we || 0).toFixed(1) }}</span></div><Transition name="player-expand"><div v-if="expandedPlayer===String(player.steamid)" class="player-expanded"><div v-for="metric in expandedMetrics(player)" :key="metric[0]"><b>{{ metric[1] }}</b><small>{{ metric[0] }}</small></div></div></Transition></template></template></div></section></template>
       <template v-else-if="active&&tab==='kills'"><section class="card match-chart"><div class="card-head"><h2>击杀与 ADR</h2><span>本场10名玩家</span></div><BaseChart :option="matchChartOption" height="330px" /></section><section class="card analysis-card"><div class="card-head"><h2>击杀分析</h2><span>正式比赛区间 · 三杀及以上计入多杀回合</span></div><div class="ranking"><div v-for="(player,index) in killRanking" :key="player.steamid" class="rank-row player-link" role="link" tabindex="0" @click="openPlayer(player)" @keydown.enter="openPlayer(player)"><strong>{{ index+1 }}</strong><PlayerAvatar :steamid="player.steamid" :name="player.name"/><b>{{ player.name }}</b><div><small>击杀</small><em>{{ player.kills }}</em></div><div><small>爆头</small><em>{{ player.aim }}</em></div><div><small>爆头率</small><em>{{ player.hs }}%</em></div><div><small>多杀回合</small><em>{{ player.multiKillRounds||0 }}</em></div></div></div></section></template>
       <section v-else-if="active&&tab==='highlights'" class="card analysis-card"><div class="card-head"><h2>多杀高光</h2><span>单回合至少完成 3 次击杀</span></div><div v-if="analyticsLoading" class="panel-empty">正在加载…</div><div v-else class="highlight-grid"><RouterLink v-for="item in analytics.highlights" :key="item.steamid+'-'+item.round" class="highlight" :to="{name: 'replay', params: {id: active.id}, query: {round: item.round}}" :aria-label="`${item.player}，第 ${item.round} 回合，打开 2D 回放`"><span>R{{ item.round }}</span><div><b>{{ item.player }}</b></div><strong>{{ item.kills }}K</strong></RouterLink><div v-if="!analytics.highlights?.length" class="panel-empty">没有三杀及以上高光数据</div></div></section>
       <section v-else-if="active&&tab==='weapons'" class="card analysis-card"><div class="card-head"><h2>武器统计</h2><span>按击杀数排序</span></div><div class="weapon-list"><div v-for="(weapon,index) in analytics.weapons" :key="weapon.weapon" class="weapon-row"><strong>{{ index+1 }}</strong><b>{{ weaponName(weapon.weapon) }}</b><span><i :style="{width:(weapon.kills/(analytics.weapons[0]?.kills||1)*100)+'%'}"></i></span><em>{{ weapon.kills }} 击杀</em><small>{{ weapon.headshots }} 爆头</small></div><div v-if="!analytics.weapons?.length" class="panel-empty">没有武器数据</div></div></section>
@@ -151,42 +160,44 @@ function expandedMetrics(player) {
 </template>
 
 <style scoped>
-.highlight { color:var(--color-text-primary); text-decoration: none; cursor: pointer; }
-.highlight:hover { border-color:var(--color-brand); background:var(--color-control-hover); }
-.highlight:focus-visible { outline:2px solid var(--color-brand); outline-offset: 2px; }
-.player-link.expanded { background:color-mix(in srgb, var(--color-brand) 8%, transparent); }
+.highlight { color: var(--color-text-primary); text-decoration: none; cursor: pointer; }
+.highlight:hover { border-color: var(--color-brand); background: var(--color-control-hover); }
+.highlight:focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+.player-link.expanded { background: color-mix(in srgb, var(--color-brand) 8%, transparent); }
 .team-title { display:flex; align-items:center; justify-content:space-between; }
 .team-title b { color:var(--color-brand); font:700 18px 'Barlow Condensed'; letter-spacing:.4px; }
 .player-avatar-link { display:inline-flex; cursor:pointer; border-radius:50%; }
 .player-avatar-link:hover { outline:2px solid var(--color-brand); outline-offset:2px; }
-.player-expanded { grid-column:1/-1; display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:8px; padding:12px 18px 14px 52px; background:var(--theme-bg-171d1d); border-top:1px solid var(--color-border); border-bottom:1px solid var(--color-border); transform-origin:top; }
+.player-expanded { grid-column:1/-1; display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:8px; padding:12px 18px 14px 52px; background:#171d1d; border-top:1px solid var(--color-border); border-bottom:1px solid var(--color-border); transform-origin:top; }
 .player-expand-enter-active,.player-expand-leave-active { overflow:hidden; transition:opacity 180ms var(--motion-ease-standard), transform 220ms var(--motion-ease-standard), max-height 220ms var(--motion-ease-standard), padding 220ms var(--motion-ease-standard); max-height:180px; }
 .player-expand-enter-from,.player-expand-leave-to { opacity:0; transform:translateY(-8px) scaleY(.96); max-height:0; padding-top:0; padding-bottom:0; }
-.player-expanded>div { min-width:0; padding:8px 10px; background:var(--theme-bg-202827); text-align:center; }
+.player-expanded>div { min-width:0; padding:8px 10px; background:#202827; text-align:center; }
 .player-expanded b { display:block; color:var(--color-brand); font:700 18px 'Barlow Condensed'; }
 .player-expanded small { display:block; margin-top:3px; color:var(--color-text-secondary); font-size:10px; }
-.match-copy time { font-size: 11px; line-height: 1.5; color:var(--color-text-secondary); white-space: normal; overflow-wrap: anywhere; letter-spacing: 0; }
+.match-copy time { font-size: 11px; line-height: 1.5; color: var(--color-text-secondary); white-space: normal; overflow-wrap: anywhere; letter-spacing: 0; }
 .match-heading { min-width: 0; flex:1; }
 .match-heading h1{margin-bottom:8px}
 .editable-match-title{cursor:text}.editable-match-title:hover{color:var(--color-brand)}
-.match-title-slot{position:relative;height:clamp(58px,5vw,82px);margin:0 0 8px;}
+.match-title-slot{position:relative;min-height:clamp(58px,5vw,82px);margin:0 0 8px;}
 .match-title-edit{position:absolute;z-index:2;inset:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap;height:100%;margin:0;box-sizing:border-box}
 .match-title-edit input{flex:1 1 auto;width:100%;min-width:0;height:100%;box-sizing:border-box;background:var(--color-page-bg);border:1px solid var(--color-border);color:var(--color-text-primary);padding:0 4px;border-radius:2px;font:inherit;font-size:clamp(38px,4vw,56px);line-height:1.05;font-weight:700}
-.editable-match-title{height:100%;min-height:0;box-sizing:border-box;display:flex;align-items:center;margin:0}
+.editable-match-title{min-height:clamp(58px,5vw,82px);box-sizing:border-box;display:flex;align-items:center;flex-wrap:wrap;gap:0 .2em;margin:0}
+.match-title-text{min-width:0;overflow-wrap:anywhere}
+.match-copy b{overflow-wrap:anywhere}
 .edit-match-title{padding:3px 7px;font-size:10px}
-.match-stream-label { flex: none; align-self: flex-start; color:var(--theme-text-77796f); font-size: 9px; letter-spacing: 1.6px; padding-top: 3px; }
-.match-action-area { display: grid; grid-template-columns:132px 132px minmax(0,1fr); align-items: start; gap: 8px; margin: 22px 5% 0; min-width: 0; }
-.match-action-area .package-controls { display: contents; }
+.match-stream-label { flex: none; align-self: flex-start; color: #77796f; font-size: 9px; letter-spacing: 1.6px; padding-top: 3px; }
+.match-action-area { display: flex; align-items: flex-start; gap: 8px; margin: 22px 5% 0; min-width: 0; }
+.match-action-area .package-controls { flex: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .match-action-area :deep(.package-buttons), .match-action-area :deep(.package-status) { justify-content: flex-start; }
-.match-action-area :deep(.package-buttons) { grid-column:2; grid-row:1; }
-.match-action-area :deep(.package-status) { grid-column:1 / -1; grid-row:2; min-width: 0; max-width: none; margin: 0; padding: 8px 10px; justify-content: flex-start; background:var(--theme-bg-20251f); border:1px solid var(--color-border); border-left:2px solid var(--color-brand); color:var(--color-text-primary); }
+.match-action-area :deep(.package-buttons) { flex: none; }
+.match-action-area :deep(.package-status) { flex: 1; min-width: 260px; max-width: none; margin: 0; padding: 8px 10px; justify-content: flex-start; background: #20251f; border: 1px solid var(--color-border); border-left: 2px solid var(--color-brand); color: var(--color-text-primary); }
 .match-action-area :deep(.package-status .ef-button) { margin-left: auto; white-space: nowrap; }
-.match-action-area .delete-match { grid-column:3; grid-row:1; justify-self:end; }
+.match-action-area .delete-match { margin-left: auto; }
 .empty-match-import { margin: 26px 5%; }
 @media (max-width: 1000px) { .match-stream-label { display: none; } }
 @media (max-width: 700px) {
-  .match-action-area { grid-template-columns:repeat(2,minmax(0,1fr)); margin: 20px 3% 0; }
-  .match-action-area :deep(.package-status) { grid-row:3; }
-  .match-action-area .delete-match { grid-column:2; grid-row:2; }
+  .match-action-area { flex-wrap: wrap; margin: 20px 3% 0; }
+  .match-action-area .package-controls { flex: 1 1 100%; order: 3; }
+  .match-action-area .delete-match { order: 2; }
 }
 </style>

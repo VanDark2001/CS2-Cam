@@ -5,16 +5,14 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs/common"
+	"github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs/events"
+	st "github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs/sendtables"
 	"math"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
-
-	demoinfocs "github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs"
-	"github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs/common"
-	"github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs/events"
-	st "github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs/sendtables"
 )
 
 var weaponNames = map[common.EquipmentType]string{
@@ -39,7 +37,31 @@ var knifeNames = map[int]string{
 	525: "knife_skeleton", 526: "knife_kukri",
 }
 
+func preferredPlayerName(controller, fallback string) string {
+	if strings.TrimSpace(controller) != "" {
+		return controller
+	}
+	return fallback
+}
+
+func playerName(player *common.Player) string {
+	if player == nil {
+		return ""
+	}
+	if player.Entity != nil {
+		if value, ok := player.Entity.PropertyValue("m_iszPlayerName"); ok {
+			if name, ok := value.Any.(string); ok {
+				return preferredPlayerName(name, player.Name)
+			}
+		}
+	}
+	return player.Name
+}
+
 func weaponName(weapon *common.Equipment) string {
+	if weapon == nil {
+		return ""
+	}
 	if weapon.Type == common.EqKnife && weapon.Entity != nil {
 		if value, ok := weapon.Entity.PropertyValue("m_AttributeManager.m_Item.m_iItemDefinitionIndex"); ok {
 			if name := knifeNames[int(value.UInt64())]; name != "" {
@@ -50,7 +72,35 @@ func weaponName(weapon *common.Equipment) string {
 	if name := weaponNames[weapon.Type]; name != "" {
 		return name
 	}
+	// Unknown grenade models can have an Equipment without an owning weapon
+	// entity. The projectile itself is valid; missing metadata must not abort
+	// the entire demo import.
+	if weapon.Entity == nil || weapon.Entity.ServerClass() == nil {
+		return ""
+	}
 	return strings.TrimPrefix(strings.TrimPrefix(strings.ToLower(weapon.Entity.ServerClass().Name()), "cweapon"), "c")
+}
+
+func projectileName(projectile *common.GrenadeProjectile) string {
+	if projectile == nil {
+		return ""
+	}
+	if name := weaponName(projectile.WeaponInstance); name != "" {
+		return name
+	}
+	if projectile.Entity == nil || projectile.Entity.ServerClass() == nil {
+		return ""
+	}
+	class := strings.ToLower(projectile.Entity.ServerClass().Name())
+	for _, pair := range [][2]string{{"smoke", "smokegrenade"}, {"flash", "flashbang"}, {"molotov", "molotov"}, {"incendiary", "incgrenade"}, {"hegrenade", "hegrenade"}, {"decoy", "decoy"}} {
+		if strings.Contains(class, pair[0]) {
+			if os.Getenv("CS2_GRENADE_DIAGNOSTICS") == "1" {
+				fmt.Fprintf(os.Stderr, "[grenade-fallback] class=%s kind=%s\n", class, pair[1])
+			}
+			return pair[1]
+		}
+	}
+	return ""
 }
 
 func optionalInt(entity st.Entity, key string) any {
@@ -72,7 +122,29 @@ func run() error {
 	step := flag.Int("step", 4, "Snapshot interval in ticks")
 	probeTicks := flag.String("ticks", "", "Comma-separated diagnostic ticks; empty exports all samples")
 	blindsOnly := flag.Bool("blinds-only", false, "Export PlayerFlashed events reconstructed from network state")
+	utilityOnly := flag.Bool("utility-shapes", false, "Export smoke voxel journals and active inferno cells")
+	parse := flag.Bool("parse", false, "Import a complete demo directly into the application SQLite database")
+	database := flag.String("database", "", "SQLite database (default CS2_DATABASE)")
+	shapesMatch := flag.Int64("shapes-match", 0, "Refresh only smoke/fire geometry for an existing match; preserves statistics")
+	namesMatch := flag.Int64("names-match", 0, "Refresh match-local Demo names only; preserves identities and statistics")
+	blastMatch := flag.Int64("blast-params-match", 0, "Refresh network HE blast parameters only; preserves existing statistics and events")
+	pauseMatch := flag.Int64("pause-timing-match", 0, "Refresh verified timeout timing only")
 	flag.Parse()
+	if *pauseMatch > 0 {
+		return refreshPauseTiming(*pauseMatch, *database)
+	}
+	if *blastMatch > 0 {
+		return refreshBlastParameters(*blastMatch, *database)
+	}
+	if *namesMatch > 0 {
+		return refreshNames(*namesMatch, *database)
+	}
+	if *shapesMatch > 0 {
+		return refreshShapes(*shapesMatch, *database)
+	}
+	if *parse {
+		return importDemo(*demo, *database)
+	}
 	if *demo == "" || *output == "" || *step < 1 {
 		return fmt.Errorf("demo, output and a positive step are required")
 	}
@@ -88,7 +160,7 @@ func run() error {
 	defer out.Close()
 	buffer := bufio.NewWriterSize(out, 1024*1024)
 	encoder := json.NewEncoder(buffer)
-	p := demoinfocs.NewParser(file)
+	p := newParser(file)
 	defer p.Close()
 	counts := map[string]int{}
 	wantedTicks := map[int]bool{}
@@ -103,6 +175,7 @@ func run() error {
 	}
 	lastTick := -1
 	var writeErr error
+	utilities := newUtilityExporter(encoder)
 	p.RegisterEventHandler(func(event events.PlayerFlashed) {
 		if !*blindsOnly || writeErr != nil || event.Player == nil || event.Attacker == nil {
 			return
@@ -113,12 +186,20 @@ func run() error {
 		}
 		writeErr = encoder.Encode(map[string]any{
 			"tick": tick, "user_steamid": strconv.FormatUint(event.Player.SteamID64, 10),
-			"user_name": event.Player.Name, "attacker_steamid": strconv.FormatUint(event.Attacker.SteamID64, 10),
-			"attacker_name": event.Attacker.Name, "blind_duration": event.Player.FlashDuration,
+			"user_name": playerName(event.Player), "attacker_steamid": strconv.FormatUint(event.Attacker.SteamID64, 10),
+			"attacker_name": playerName(event.Attacker), "blind_duration": event.Player.FlashDuration,
 			"source": "demoinfocs-player-flashed",
 		})
 	})
 	p.RegisterEventHandler(func(events.FrameDone) {
+		if *utilityOnly {
+			tick := p.GameState().IngameTick()
+			if tick >= *start && tick != lastTick && writeErr == nil {
+				lastTick = tick
+				writeErr = utilities.frame(p.GameState(), tick)
+			}
+			return
+		}
 		if *blindsOnly {
 			return
 		}
@@ -185,7 +266,6 @@ func run() error {
 			}
 			if err := encoder.Encode(row); err != nil {
 				writeErr = err
-				p.Cancel()
 				return
 			}
 			counts[sid]++
@@ -203,7 +283,7 @@ func run() error {
 	if err := out.Sync(); err != nil {
 		return err
 	}
-	return json.NewEncoder(os.Stderr).Encode(map[string]any{"engine": "demoinfocs-v5.2.0", "players": counts})
+	return json.NewEncoder(os.Stderr).Encode(map[string]any{"engine": "demoinfocs-v5.3.0", "players": counts})
 }
 
 func main() {

@@ -38,11 +38,11 @@ const keyframe = (offset, properties, easing) => ({
 function getCompactHudKeyframes() {
   return {
     pill: [
-      keyframe(0, { opacity: 1, left: '104px', width: '42px', transform: 'scale(.62) translateY(-2px)', borderRadius: '19px' }),
-      keyframe(.08, { opacity: 1, left: '104px', width: '42px', transform: 'scale(.84) translateY(0)', borderRadius: '19px' }, HUD_EASINGS.back),
-      keyframe(.28, { opacity: 1, left: '0', width: '250px', transform: 'scale(1.02) translateY(0)', borderRadius: '19px' }, HUD_EASINGS.back),
-      keyframe(.5, { opacity: 1, left: '0', width: '250px', transform: 'scale(1) translateY(0)', borderRadius: '19px' }, HUD_EASINGS.smooth),
-      keyframe(1, { opacity: 1, left: '0', width: '250px', transform: 'scale(1) translateY(0)', borderRadius: '19px' }),
+      keyframe(0, { opacity: 1, left: 'calc(50% - 21px)', width: '42px', transform: 'scale(.62) translateY(-2px)', borderRadius: '19px' }),
+      keyframe(.08, { opacity: 1, left: 'calc(50% - 21px)', width: '42px', transform: 'scale(.84) translateY(0)', borderRadius: '19px' }, HUD_EASINGS.back),
+      keyframe(.28, { opacity: 1, left: '0', width: '100%', transform: 'scale(1.02) translateY(0)', borderRadius: '19px' }, HUD_EASINGS.back),
+      keyframe(.5, { opacity: 1, left: '0', width: '100%', transform: 'scale(1) translateY(0)', borderRadius: '19px' }, HUD_EASINGS.smooth),
+      keyframe(1, { opacity: 1, left: '0', width: '100%', transform: 'scale(1) translateY(0)', borderRadius: '19px' }),
     ],
     icon: [
       keyframe(0, { opacity: 0, transform: 'translateX(180px) scale(.4)' }),

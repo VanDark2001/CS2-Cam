@@ -43,12 +43,57 @@ export function radarNumbers(players) {
   return result
 }
 
+const textures = new WeakMap()
+export function cleanRadarArtifacts(pixels, width, height, minimumArea = 128) {
+  // Room floors and their edge details form large connected regions. The
+  // Mirage export also contains disconnected, mostly transparent grid marks.
+  const visited = new Uint8Array(width * height), queue = new Int32Array(width * height)
+  for (let start = 0; start < visited.length; start++) {
+    if (visited[start] || pixels[start * 4 + 3] === 0) continue
+    let head = 0, tail = 1
+    queue[0] = start; visited[start] = 1
+    while (head < tail) {
+      const index = queue[head++], x = index % width, y = Math.floor(index / width)
+      for (const next of [x > 0 ? index - 1 : -1, x + 1 < width ? index + 1 : -1, y > 0 ? index - width : -1, y + 1 < height ? index + width : -1]) {
+        if (next < 0 || visited[next] || pixels[next * 4 + 3] === 0) continue
+        visited[next] = 1; queue[tail++] = next
+      }
+    }
+    if (tail < minimumArea) for (let n = 0; n < tail; n++) pixels.fill(0, queue[n] * 4, queue[n] * 4 + 4)
+  }
+  return pixels
+}
+function radarTexture(image, map) {
+  if (textures.has(image)) return textures.get(image)
+  // Remove the export frame before resampling, so interpolation cannot bleed
+  // its grey pixels back into the transparent margin. Preserve all 1024 pixels
+  // of coordinate space for both Nuke floors and every overlay.
+  const texture = document.createElement('canvas')
+  texture.width = image.naturalWidth
+  texture.height = image.naturalHeight
+  const ctx = texture.getContext('2d')
+  ctx.drawImage(image, 0, 0)
+  if (map === 'de_nuke') {
+    ctx.clearRect(0, 0, texture.width, 1)
+    ctx.clearRect(0, texture.height - 1, texture.width, 1)
+    ctx.clearRect(0, 0, 1, texture.height)
+    ctx.clearRect(texture.width - 1, 0, 1, texture.height)
+  }
+  try {
+    const pixels = ctx.getImageData(0, 0, texture.width, texture.height)
+    cleanRadarArtifacts(pixels.data, texture.width, texture.height)
+    ctx.putImageData(pixels, 0, 0)
+  } catch { /* Keep the source if pixel readback is unavailable. */ }
+  textures.set(image, texture)
+  return texture
+}
+
 const layers = new WeakMap()
 function contourLayer(image) {
   if (layers.has(image)) return layers.get(image)
   const layer = document.createElement('canvas')
-  layer.width = image.naturalWidth
-  layer.height = image.naturalHeight
+  layer.width = image.naturalWidth || image.width
+  layer.height = image.naturalHeight || image.height
   const ctx = layer.getContext('2d', { willReadFrequently: true })
   ctx.drawImage(image, 0, 0)
   try {
@@ -78,15 +123,17 @@ function contourLayer(image) {
 export function drawRadarMap(ctx, image, map, width, height, meta) {
   if (!image?.complete || !image.naturalWidth) return
   ctx.save()
+  const texture = radarTexture(image, map)
   ctx.globalAlpha = .88
   const crop = meta?.crop
-  if (crop) ctx.drawImage(image, crop.x, crop.y, crop.width, crop.height, 0, 0, width, height)
-  else ctx.drawImage(image, 0, 0, width, height)
+  if (crop) ctx.drawImage(texture, crop.x, crop.y, crop.width, crop.height, 0, 0, width, height)
+  else ctx.drawImage(texture, 0, 0, width, height)
   ctx.globalAlpha = 1
-  if (crop) ctx.drawImage(contourLayer(image), crop.x, crop.y, crop.width, crop.height, 0, 0, width, height)
-  else ctx.drawImage(contourLayer(image), 0, 0, width, height)
+  if (crop) ctx.drawImage(contourLayer(texture), crop.x, crop.y, crop.width, crop.height, 0, 0, width, height)
+  else ctx.drawImage(contourLayer(texture), 0, 0, width, height)
   for (const site of bombsites[map] || []) {
-    const points = site.points.map(([x, y]) => [x / 1024 * width, y / 1024 * height])
+    const view = crop || { x: 0, y: 0, width: 1024, height: 1024 }
+    const points = site.points.map(([x, y]) => [(x - view.x) / view.width * width, (y - view.y) / view.height * height])
     ctx.beginPath()
     points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))
     ctx.closePath()
@@ -106,7 +153,22 @@ export function drawRadarMap(ctx, image, map, width, height, meta) {
   ctx.restore()
 }
 
-export function drawPlayerMarker(ctx, { x, y, yaw, number, color, dead, selected, hovered, radius }) {
+function mixColor(from, to, t) {
+  const a = parseInt(from.slice(1), 16), b = parseInt(to.slice(1), 16)
+  const channel = shift => Math.round(((a >> shift & 255) * (1 - t)) + ((b >> shift & 255) * t))
+  return `rgb(${channel(16)},${channel(8)},${channel(0)})`
+}
+
+export function playerCarriesC4(player) {
+  if (!player || player.alive === false || (player.health != null && Number(player.health) <= 0)) return false
+  let items = player.inventory
+  if (typeof items === 'string') {
+    try { items = JSON.parse(items) } catch { return /^(?:weapon_)?c4$/i.test(items.trim()) }
+  }
+  return Array.isArray(items) && items.some(item => /^(?:weapon_)?c4$/i.test(String(typeof item === 'string' ? item : item?.name || item?.item || item?.classname || '').trim()))
+}
+
+export function drawPlayerMarker(ctx, { x, y, yaw, number, color, dead, selected, hovered, carryingC4 = false, blindAmount: blind = 0, radius }) {
   ctx.save()
   ctx.translate(x, y)
   if (selected || hovered) {
@@ -127,13 +189,14 @@ export function drawPlayerMarker(ctx, { x, y, yaw, number, color, dead, selected
     ctx.arc(0, 0, radius, -Math.PI / 6, Math.PI * 7 / 6)
     ctx.closePath()
   }
-  ctx.fillStyle = color
-  ctx.shadowColor = '#0009'
-  ctx.shadowBlur = 4
+  const flash = Math.min(1, Math.max(0, Number(blind) || 0))
+  ctx.fillStyle = flash > 0 ? mixColor(color, '#f5f7f1', flash) : color
+  ctx.shadowColor = flash > 0 ? '#ffffff' : '#0009'
+  ctx.shadowBlur = flash > 0 ? 4 + 8 * flash : 4
   ctx.fill()
   ctx.shadowBlur = 0
-  ctx.strokeStyle = dead ? '#b7c1b7' : '#eaf7ef'
-  ctx.lineWidth = 1.2
+  ctx.strokeStyle = dead ? '#b7c1b7' : carryingC4 ? '#ff6b65' : '#eaf7ef'
+  ctx.lineWidth = carryingC4 && !dead ? 2.5 : 1.2
   ctx.stroke()
   ctx.restore()
   ctx.font = `800 ${radius * 1.25}px Inter, sans-serif`
@@ -141,23 +204,12 @@ export function drawPlayerMarker(ctx, { x, y, yaw, number, color, dead, selected
   ctx.textBaseline = 'middle'
   ctx.fillStyle = '#152526'
   ctx.fillText(number ?? '?', 0, .5)
-  if (dead) {
-    ctx.globalAlpha = .9
-    ctx.strokeStyle = '#e4e7df'
-    ctx.lineWidth = 1.5
-    ctx.beginPath()
-    ctx.moveTo(radius - 2, -radius - 2)
-    ctx.lineTo(radius + 4, -radius + 4)
-    ctx.moveTo(radius + 4, -radius - 2)
-    ctx.lineTo(radius - 2, -radius + 4)
-    ctx.stroke()
-  }
   ctx.restore()
 }
 
 export function drawPlayerTooltip(ctx, player, point, width, height) {
   const state = player.dead ? '阵亡' : player.health == null ? '血量未知' : `${player.health} HP`
-  const text = `${player.number} · ${player.name || '未知玩家'} · ${state}`
+  const text = `${player.number} · ${player.name || '未知玩家'} · ${state}${player.carryingC4 && !player.dead ? ' · 携带 C4' : ''}`
   ctx.save()
   ctx.font = '600 12px Inter, sans-serif'
   const boxWidth = Math.min(width - 16, ctx.measureText(text).width + 20)

@@ -37,12 +37,12 @@ class ReplayPositionsTests(unittest.TestCase):
 
     def test_handle_probe_detects_truncation_even_when_wrong_entity_has_coordinates(self):
         rows = [
-            {'steamid': '90000000000000004', 'CCSPlayerController.m_hPlayerPawn': 16533536, 'entity_id': 32, 'X': 1, 'Y': 2},
-            {'steamid': '90000000000000001', 'CCSPlayerController.m_hPlayerPawn': 15991385, 'entity_id': 601},
-            {'steamid': '90000000000000003', 'CCSPlayerController.m_hPlayerPawn': 1935881, 'entity_id': 2569},
+            {'steamid': '76561199027916337', 'CCSPlayerController.m_hPlayerPawn': 16533536, 'entity_id': 32, 'X': 1, 'Y': 2},
+            {'steamid': '76561198185762128', 'CCSPlayerController.m_hPlayerPawn': 15991385, 'entity_id': 601},
+            {'steamid': '76561198402725564', 'CCSPlayerController.m_hPlayerPawn': 1935881, 'entity_id': 2569},
             {'steamid': '1', 'CCSPlayerController.m_hPlayerPawn': 0xFFFFFF, 'entity_id': 2047},
         ]
-        self.assertEqual(positions.handle_mismatches(rows), {'90000000000000004'})
+        self.assertEqual(positions.handle_mismatches(rows), {'76561199027916337'})
 
     def test_snapshots_filter_warmup_preserve_unknowns_and_use_only_past_coordinates(self):
         rows = [

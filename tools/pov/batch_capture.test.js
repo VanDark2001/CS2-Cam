@@ -4,13 +4,13 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
-async function recorder(indices = [5, 6]) {
+async function recorder(indices = [5, 6], plans = {}) {
     const source = fs.readFileSync(path.join(__dirname, 'batch_capture.js'), 'utf8');
-    const players = indices.map(index => ({steamid: String(90000000000000001n + BigInt(index)), capture_path: `player_${index}`}));
+    const players = indices.map(index => ({steamid: String(76561198185762128n + BigInt(index)), capture_path: `player_${index}`, ...plans[index]}));
     const config = {players, start_tick: 1300, end_tick: 1428, demo_path: 'test.dem', monitor_url: 'ws://localhost/test'};
     let now = 0, tick = 10, paused = false, callback, render;
     const view = {index: 5, mode: 3}, commands = [], reports = [], health = {5: 100, 6: 100};
-    const steam = index => String(90000000000000001n + BigInt(index));
+    const steam = index => String(76561198185762128n + BigInt(index));
     const controllers = index => ({isPlayerController: () => true, getSteamId: () => BigInt(steam(index)), getPlayerPawnHandle: () => 200 + index});
     const mirv = {
         message() {}, isHandleValid: value => value > 0, getHandleEntryIndex: value => value,
@@ -68,6 +68,12 @@ test('each player locks mode 2 and their own exact SteamID at the requested star
     }
     assert.ok(!capture.commands.some(command => command.includes('mirv_script_spec_lock') || /spec_mode;/.test(command)));
     assert.ok(capture.commands.some(command => command.includes('demo_timescale 1; mirv_streams record')));
+    const hides = capture.commands.filter(command => command.includes('panelId=HudWinPanel opacity=0'));
+    assert.equal(hides.length, 2); // HUD rules are reasserted for every POV.
+    assert.equal(capture.commands.filter(command => command.includes('playdemo ')).length, 1);
+    assert.equal(capture.reports.filter(event => event.type === 'demo_reused').length, 1);
+    assert(capture.commands.some(command => command.includes('demo_gototick 1172')));
+    for (const hide of hides) assert.ok(hide.includes('mirv_endofmatch 0'));
 });
 
 test('third-person of the correct living player aborts instead of being published', async () => {
@@ -111,4 +117,35 @@ test('a dead first player cannot leave a death override on the next player', asy
     assert.equal(capture.render({gameView: {x: 600, y: 200, z: 64, rX: 0, rY: 90, rZ: 0, fov: 90}}), undefined);
     await until(capture, () => capture.reports.some(event => event.type === 'done'));
     assert.deepEqual(capture.reports.filter(event => event.type === 'finished').map(event => event.tick), [1428, 1428]);
+});
+
+test('death clips stop after 32 ticks while survivors retain the same origin and full interval', async () => {
+    const capture = await recorder([5, 6], {5: {deathTick: 1340, captureEndTick: 1372}});
+    await until(capture, () => capture.reports.some(event => event.type === 'done'));
+    assert.deepEqual(capture.reports.filter(e => e.type === 'started').map(e => e.tick), [1300, 1300]);
+    const ends = capture.reports.filter(e => e.type === 'finished');
+    assert.deepEqual(ends.map(e => [e.tick, e.reason]), [[1372, 'death'], [1428, 'round_end']]);
+    const camera = capture.reports.find(e => e.type === 'death_camera');
+    assert.equal(camera.tick, 1340);
+    assert.equal(camera.view.x, 500);
+    assert.ok(!capture.reports.some(e => e.type === 'error'));
+});
+
+test('late deaths never append frames from the next round', async () => {
+    const capture = await recorder([5], {5: {deathTick: 1420, captureEndTick: 1428}});
+    await until(capture, () => capture.reports.some(event => event.type === 'done'));
+    assert.equal(capture.reports.find(e => e.type === 'finished').tick, 1428);
+    assert.equal(capture.reports.find(e => e.type === 'finished').reason, 'round_end');
+});
+
+test('a failed fast lock retries the original reload and 512-tick warmup before recording', async () => {
+    const capture = await recorder([5]);
+    await until(capture, () => capture.commands.some(command => command.includes('demo_gototick 1172')));
+    await capture.frame(90001);
+    assert.equal(capture.commands.filter(command => command.includes('playdemo ')).length, 2);
+    assert.equal(capture.reports.filter(event => event.type === 'legacy_fallback').length, 1);
+    await until(capture, () => capture.reports.some(event => event.type === 'done'));
+    assert(capture.commands.some(command => command.includes('demo_gototick 788')));
+    assert.equal(capture.reports.find(event => event.type === 'started').tick, 1300);
+    assert(!capture.reports.some(event => event.type === 'error'));
 });

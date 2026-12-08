@@ -10,3 +10,9 @@ export function povPlaybackTick(seconds, startTick, endTick, tickRate = 64) {
 export function isPovAutomaticPause(video, switchingSource = false) {
   return switchingSource || video.ended
 }
+
+// `ended` can be cleared by seeking to duration. Use the shared clock too,
+// so a short clip cannot stall the round or restart while held at its last frame.
+export function isPovClipFinished(video, seconds) {
+  return Number.isFinite(video.duration) && video.duration > 0 && seconds >= video.duration - 1 / 128
+}

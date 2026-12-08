@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, Menu, shell, session, ipcMain, nativeTheme } = require('electron')
+const { app, BrowserWindow, dialog, Menu, shell, session, ipcMain, screen } = require('electron')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const http = require('node:http')
@@ -6,13 +6,10 @@ const path = require('node:path')
 const { resolveBackendJar } = require('./backend-build.cjs')
 const { PortableUpdater, githubFetch } = require('./updater.cjs')
 const releaseConfig = require('./release-config.json')
-ipcMain.handle('theme:set', (event, theme) => {
-  if (!['light','dark'].includes(theme)) throw new Error('Invalid theme')
-  const window = BrowserWindow.fromWebContents(event.sender)
-  if (!window) throw new Error('Unknown window')
-  nativeTheme.themeSource = theme
-  window.setBackgroundColor(theme === 'light' ? '#d8dbd3' : '#191a19')
-})
+const { initialWindowSize } = require('./window-size.cjs')
+const { openDemoFolder, toolDownloadLink } = require('./settings-actions.cjs')
+const { openInGame } = require('./open-in-game.cjs')
+let openingInGame = false
 let updater = null
 let installingUpdate = false
 
@@ -41,30 +38,15 @@ app.on('second-instance', () => {
   if (window) { if (window.isMinimized()) window.restore(); window.focus() }
 })
 
-// A stable desktop scale; resizing or returning from screen capture must not change it.
-const PAGE_ZOOM = 0.9
+// Replay is designed around a 1440x960 content area. Electron's zoom factor
+// keeps that composition intact while fitting smaller desktop windows.
+const DESIGN_WIDTH = 1440
+const DESIGN_HEIGHT = 960
 
 function updateWindowZoom(window) {
-  if (window.isDestroyed() || window.webContents.isDestroyed()) return
-  window.webContents.setZoomFactor(PAGE_ZOOM)
-}
-
-function installWindowZoomGuards(window) {
-  const contents = window.webContents
-  contents.setVisualZoomLevelLimits(1, 1).catch(() => {})
-  contents.on('before-input-event', (event, input) => {
-    if ((input.control || input.meta) &&
-        (['+', '=', '-', '_', '0'].includes(input.key) ||
-         ['NumpadAdd', 'NumpadSubtract', 'Numpad0'].includes(input.code))) {
-      event.preventDefault()
-      updateWindowZoom(window)
-    }
-  })
-  contents.on('zoom-changed', () => setImmediate(() => updateWindowZoom(window)))
-  window.on('focus', () => {
-    updateWindowZoom(window)
-    setImmediate(() => updateWindowZoom(window))
-  })
+  const [width, height] = window.getContentSize()
+  const scale = Math.max(0.6, Math.min(1, width / DESIGN_WIDTH, height / DESIGN_HEIGHT))
+  window.webContents.setZoomFactor(scale)
 }
 
 function projectRoot() {
@@ -101,7 +83,7 @@ function requestJson(route) {
       let body = ''
       response.on('data', data => { body += data })
       response.on('end', () => {
-        try { if (response.statusCode !== 200) throw new Error(`HTTP ${response.statusCode}`); resolve(JSON.parse(body)) }
+        try { const value=JSON.parse(body);if(response.statusCode!==200)throw new Error(value.message||value.error||`HTTP ${response.statusCode}`);resolve(value) }
         catch (error) { reject(error) }
       })
     })
@@ -186,14 +168,17 @@ async function createWindow() {
     if(portableBuild&&process.env.CS2_DESKTOP_SMOKE!=='1')updater.start()
   }
   const window = new BrowserWindow({
-    width: 1600, height: 900, minWidth: 820, minHeight: 620,
+    ...initialWindowSize(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea),
     title: 'CS2 Cam',
     icon: path.join(__dirname, 'assets', 'app-icon.ico'),
     backgroundColor: '#191a19',
+    // Keep the native window controls, but make the Windows title bar match
+    // the dark CS2 Cam surface instead of the light system caption bar.
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#191a19', symbolColor: '#e9e7e4', height: 30 },
     show: process.env.CS2_DESKTOP_SMOKE !== '1',
     webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'preload.cjs'), additionalArguments: [`--csdemo-api-port=${BACKEND_PORT}`] },
   })
-  installWindowZoomGuards(window)
   window.on('resize', () => updateWindowZoom(window))
   window.webContents.setWindowOpenHandler(({url})=>{try{if(['github.com','space.bilibili.com'].includes(new URL(url).hostname))shell.openExternal(url)}catch{}return {action:'deny'}})
   window.on('close', event => {
@@ -203,7 +188,7 @@ async function createWindow() {
   await window.loadFile(path.join(root, 'web', 'dist', 'index.html'))
   if (portable) installPortableMenu()
   if (portable && process.env.CS2_DESKTOP_SMOKE !== '1' && !fs.existsSync(portable.env.CS2_EXE || '')) {
-    const result = await dialog.showMessageBox(window, { type: 'info', message: '统计与回放已可使用。生成 POV 前需要选择 CS2。', detail: '软件已附带录制工具。请先设置你已安装的 cs2.exe，录制前启动 Steam 并关闭普通 CS2。', buttons: ['选择 CS2', '稍后设置'], defaultId: 0, cancelId: 1 })
+    const result = await dialog.showMessageBox(window, { type: 'info', message: '统计与回放已可使用。生成 POV 前需要选择 CS2。', detail: '请在设置页检查录制工具并选择本机 cs2.exe。录制前启动 Steam 并关闭普通 CS2。', buttons: ['选择 CS2', '稍后设置'], defaultId: 0, cancelId: 1 })
     if (result.response === 0) await chooseRecordingPath('CS2_EXE', 'CS2', 'cs2.exe')
   }
   if (process.env.CS2_DESKTOP_SMOKE === '1') {
@@ -213,7 +198,7 @@ async function createWindow() {
     if (rendererHealth.status !== 'ok') throw new Error('桌面页面无法连接便携数据库')
     const savedStorage = await window.webContents.executeJavaScript('localStorage.getItem("csdemo-portable-smoke") || (localStorage.setItem("csdemo-portable-smoke", "persisted"), "created")')
     const matches = await requestJson('/api/matches')
-    fs.writeFileSync(path.join(portableData, 'desktop-smoke.json'), JSON.stringify({ ...state, port: BACKEND_PORT, health: rendererHealth, storage: savedStorage, matches }, null, 2))
+    fs.writeFileSync(path.join(portableData, 'desktop-smoke.json'), JSON.stringify({ ...state, version: app.getVersion(), contentSize: window.getContentSize(), port: BACKEND_PORT, health: rendererHealth, storage: savedStorage, matches }, null, 2))
     const picture = await window.webContents.capturePage()
     fs.writeFileSync(path.join(portableData, 'desktop-smoke.png'), picture.toPNG())
     if (matches.length) {
@@ -255,18 +240,12 @@ function installPortableMenu() {
     ['1600x900', '1600 × 900（常用）'],
     ['1280x720', '1280 × 720（轻量）'],
   ]
-  const speeds = [
-    ['1', '1×（正常速度）'],
-    ['2', '2×（快速录制）'],
-    ['4', '4×（测试录制）'],
-  ]
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: '应用', submenu: [{ label: '打开数据文件夹', click: () => shell.openPath(portableData) }, { label: '打开启动日志', click: () => shell.openPath(path.join(portableData, 'logs')) }, { type: 'separator' }, { role: 'quit', label: '退出' }] },
     { label: 'POV 录制设置', submenu: [
       ...[['CS2_EXE', 'CS2', 'cs2.exe'], ['HLAE_EXE', 'HLAE', 'HLAE.exe'], ['FFMPEG_EXE', 'FFmpeg', 'ffmpeg.exe'], ['FFPROBE_EXE', 'FFprobe', 'ffprobe.exe']].map(([key, label, exe]) => ({ label: `选择 ${label}…`, click: () => chooseRecordingPath(key, label, exe) })),
       { label: 'HLAE 录制选项', submenu: [
         { label: '录制分辨率', submenu: resolutions.map(([value, label]) => ({ label, type: 'radio', checked: recording.resolution === value, click: () => saveRecording('resolution', value) })) },
-        { label: '录制处理速度', submenu: speeds.map(([value, label]) => ({ label, type: 'radio', checked: recording.speed === value, click: () => saveRecording('speed', value) })) },
         { label: '录制码率', submenu: ['auto','8','12','20','30','50'].map(value => ({ label: value === 'auto' ? '自动（默认画质）' : `${value} Mbps`, type: 'radio', checked: (recording.bitrate || 'auto') === value, click: () => saveRecording('bitrate', value) })) },
         { type: 'separator' },
         { label: '隐藏 HUD', type: 'checkbox', checked: recording.hideHud, click: item => saveRecording('hideHud', item.checked) },
@@ -283,6 +262,15 @@ function installPortableMenu() {
 app.whenReady().then(() => {
   if (!ownsInstanceLock) return
   ipcMain.handle('updates:state',()=>updater?.snapshot()||{available:false,currentVersion:app.getVersion(),autoCheck:true,status:'idle',message:''})
+  ipcMain.handle('theme:set', (_event, theme) => {
+    const light = theme === 'light'
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed() && typeof window.setTitleBarOverlay === 'function') {
+        window.setTitleBarOverlay({ color: light ? '#f3f4f0' : '#191a19', symbolColor: light ? '#30352f' : '#e9e7e4', height: 30 })
+      }
+    }
+    return { theme: light ? 'light' : 'dark' }
+  })
   ipcMain.handle('updates:check',()=>updater?.check())
   ipcMain.handle('updates:auto-check',(_event,enabled)=>updater?.setAutoCheck(enabled))
   ipcMain.handle('updates:open-link',(_event,key)=>{
@@ -310,13 +298,14 @@ app.whenReady().then(() => {
   ipcMain.removeHandler('settings:install-tools')
   ipcMain.removeHandler('settings:open-recording-cfg')
   ipcMain.removeHandler('settings:open-demo-folder')
-  ipcMain.handle('settings:open-demo-folder', async () => {
-    if (!portable) throw new Error('请使用便携桌面版打开 Demo 文件夹')
-    const directory = path.join(portable.data, 'uploads')
-    fs.mkdirSync(directory, { recursive: true })
-    const error = await shell.openPath(directory)
-    if (error) throw new Error('无法打开 Demo 文件夹：' + error)
-    return { path: directory }
+  ipcMain.removeHandler('settings:open-tool-download')
+  ipcMain.removeHandler('replay:open-in-game')
+  ipcMain.handle('replay:open-in-game', async (_event, request) => {
+    if (!portable) throw new Error('请使用便携桌面端打开游戏')
+    if (openingInGame) throw new Error('正在打开游戏，请等待定位完成')
+    openingInGame = true
+    try { return await openInGame(request, portable.env, requestJson) }
+    finally { openingInGame = false }
   })
   ipcMain.handle('settings:open-recording-cfg', async () => {
     if (!portable) throw new Error('当前运行环境不支持录制 CFG')
@@ -329,9 +318,16 @@ app.whenReady().then(() => {
     return { path: file }
   })
   ipcMain.handle('settings:get', () => portableSettings())
+  ipcMain.handle('settings:open-demo-folder', async () => {
+    if (!portable) throw new Error('请使用桌面端打开 Demo 文件夹')
+    return openDemoFolder(portableData, folder => shell.openPath(folder))
+  })
+  ipcMain.handle('settings:open-tool-download', async (_event, key, index) => {
+    await shell.openExternal(toolDownloadLink(key, index))
+  })
   ipcMain.handle('settings:set-recording', (_event, key, value) => {
     if (!portable) throw new Error('当前运行环境不支持桌面设置')
-    const allowed = { resolution: ['1920x1080', '1600x900', '1280x720'], speed: ['1', '2', '4'], bitrate: ['auto', '8', '12', '20', '30', '50'], hideHud: [true, false], showXray: [true, false] }
+    const allowed = { resolution: ['1920x1080', '1600x900', '1280x720'], bitrate: ['auto', '8', '12', '20', '30', '50'], hideHud: [true, false], showXray: [true, false] }
     if (!(key in allowed) || !allowed[key].includes(value)) throw new Error('无效的 HLAE 设置')
     portable.saveRecordingSetting(key, value)
     installPortableMenu()

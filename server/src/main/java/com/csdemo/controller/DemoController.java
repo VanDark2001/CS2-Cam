@@ -1,6 +1,7 @@
 package com.csdemo.controller;
 
 import com.csdemo.service.DemoService;
+import com.csdemo.service.RoundSimilarityService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.HttpHeaders;
@@ -9,6 +10,7 @@ import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.io.IOException;
 import java.sql.SQLException;
@@ -22,13 +24,17 @@ import java.util.Optional;
 @CrossOrigin(origins = "http://localhost:5173")
 public class DemoController {
   private final DemoService demoService;
+  private final RoundSimilarityService roundSimilarityService;
 
-  public DemoController(DemoService demoService) { this.demoService=demoService; }
+  public DemoController(DemoService demoService) { this(demoService, null); }
+  @Autowired public DemoController(DemoService demoService, RoundSimilarityService roundSimilarityService) { this.demoService=demoService; this.roundSimilarityService=roundSimilarityService; }
 
   @GetMapping("/matches") public List<Map<String,Object>> matches() throws SQLException { return demoService.matches(); }
+  @GetMapping("/desktop/game-target") public Map<String,Object> gameTarget(@RequestParam long matchId,@RequestParam long tick) throws SQLException { return demoService.gameTarget(matchId,tick); }
   @GetMapping("/matches/{id}") public Map<String,Object> detail(@PathVariable long id) throws SQLException { return demoService.detail(id); }
   @DeleteMapping("/matches/{id}") @ResponseStatus(HttpStatus.NO_CONTENT) public void deleteMatch(@PathVariable long id) throws SQLException, IOException { demoService.deleteMatch(id); }
   @GetMapping("/matches/{id}/replay") public Map<String,Object> replay(@PathVariable long id,@RequestParam int round,@RequestParam(defaultValue="0") long tick) throws SQLException { return demoService.replay(id,round,tick); }
+  @GetMapping("/matches/{id}/similar-rounds") public Map<String,Object> similarRounds(@PathVariable long id,@RequestParam int round,@RequestParam(defaultValue="all") String scope,@RequestParam(defaultValue="70") int minScore,@RequestParam(defaultValue="overall") String mode,@RequestParam(defaultValue="same") String side) throws SQLException { return roundSimilarityService.search(id,round,scope,minScore,mode,side); }
   @PostMapping("/pov/export") public Map<String,Object> povExport(@RequestBody Map<String,Object> task) throws Exception { return demoService.startPovExport(task); }
   @GetMapping("/pov/export/{jobId}") public Map<String,Object> povJob(@PathVariable String jobId) { return demoService.povJob(jobId); }
   @GetMapping("/pov/exports") public List<Map<String,Object>> povExports(@RequestParam long matchId) throws IOException { return demoService.povExports(matchId); }

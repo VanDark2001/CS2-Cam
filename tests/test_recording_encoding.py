@@ -9,6 +9,18 @@ from tools.record_worker import finalize_recording
 
 
 class RecordingEncodingTests(unittest.TestCase):
+    def test_short_clip_is_not_validated_or_stretched_to_survivor_duration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out=Path(directory)
+            results=[]
+            for i, duration in enumerate([3.5, 12]):
+                final=out/f'players/player_{i}/final.mp4'
+                final.parent.mkdir(parents=True);final.write_bytes(b'final')
+                results.append(dict(file=str(final),name=f'p{i}',expected_seconds=duration))
+            with patch('tools.record_worker.subprocess.run',return_value=SimpleNamespace(stdout='{"streams":[{"codec_type":"audio"},{"codec_type":"video"}]}')), patch('tools.record_worker.validate_media_interval') as validate:
+                finalize_recording(results,out,'ffprobe',12)
+            self.assertEqual([call.args[3] for call in validate.call_args_list], [3.5, 12])
+
     def test_raw_cleanup_occurs_only_after_validated_final_and_primary_is_link(self):
         with tempfile.TemporaryDirectory() as directory:
             out=Path(directory); final=out/'players/player_0/final.mp4'

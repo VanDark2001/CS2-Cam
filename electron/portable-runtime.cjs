@@ -6,12 +6,15 @@ const { randomUUID } = require('node:crypto')
 const { spawn, execFileSync } = require('node:child_process')
 const https = require('node:https')
 const { Readable } = require('node:stream')
+const { Transform } = require('node:stream')
 const { pipeline } = require('node:stream/promises')
+const toolDownloads = require('./tool-downloads.json')
+const { resolveBackendJar } = require('./backend-build.cjs')
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const DEFAULT_RECORDING_SETTINGS = Object.freeze({
   resolution: '1920x1080',
-  speed: '2',
+  speed: '1',
   bitrate: 'auto',
   hideHud: false,
   hideViewmodel: false,
@@ -51,23 +54,28 @@ function execute(exe, args, options = {}) {
     })
   })
 }
-async function downloadFile(url, destination, redirects = 0, fetcher = null) {
+async function downloadFile(url, destination, redirects = 0, fetcher = null, options = {}) {
   // Chromium uses the desktop's proxy settings; Node HTTPS does not.
   if (!fetcher && process.versions.electron) fetcher = require('electron').net.fetch
   if (fetcher) {
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(new Error('下载超时，请检查网络后重试')), 180000)
+    const idleMs = options.idleMs || 30000
+    let idleTimer
+    const resetIdle = () => { clearTimeout(idleTimer); idleTimer = setTimeout(() => controller.abort(new Error('下载连接长时间无响应，正在尝试其他下载源')), idleMs) }
+    const timer = setTimeout(() => controller.abort(new Error('下载超时，请检查网络后重试')), options.timeoutMs || 900000)
+    resetIdle()
     try {
       const response = await fetcher(url, { signal: controller.signal, redirect: 'follow' })
       if (!response.ok) throw new Error(`下载失败：HTTP ${response.status}`)
       if (!response.body) throw new Error('下载响应为空')
-      await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(destination), { signal: controller.signal })
+      const activity = new Transform({ transform(chunk, encoding, callback) { resetIdle(); callback(null, chunk) } })
+      await pipeline(Readable.fromWeb(response.body), activity, fs.createWriteStream(destination), { signal: controller.signal })
       const expected = Number(response.headers.get('content-length'))
       if (expected > 0 && fs.statSync(destination).size !== expected) throw new Error('下载文件不完整，请重试')
     } catch (error) {
       try { fs.rmSync(destination, { force: true }) } catch {}
       throw error
-    } finally { clearTimeout(timer) }
+    } finally { clearTimeout(timer); clearTimeout(idleTimer) }
     return
   }
   return new Promise((resolve, reject) => {
@@ -84,6 +92,16 @@ async function downloadFile(url, destination, redirects = 0, fetcher = null) {
     request.on('error', reject)
     request.setTimeout(30000, () => request.destroy(new Error('下载连接超时')))
   })
+}
+async function downloadFromSources(sources, destination, fetcher = null, options = {}) {
+  const errors = []
+  for (const source of sources) {
+    const url = typeof source === 'string' ? source : source.url
+    const direct = typeof source === 'object' && source.direct
+    try { await downloadFile(url, destination, 0, direct ? (options.directFetcher || globalThis.fetch) : fetcher, options); return url }
+    catch (error) { errors.push(`${new URL(url).hostname}${direct ? '（直连）' : ''}: ${error.message}`) }
+  }
+  throw new Error(`所有下载源均失败：${errors.join('；')}`)
 }
 async function extractZip(archive, destination) {
   const powershell = process.env.SystemRoot ? path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe') : 'powershell.exe'
@@ -197,7 +215,8 @@ class PortableRuntime {
     for (const directory of ['server', 'logs', 'uploads', 'avatars']) fs.mkdirSync(path.join(this.data, directory), { recursive: true })
     this.configFile = path.join(this.data, 'settings.json')
     this.settings = { version: 1, ...readJson(this.configFile, { version: 1 }) }
-    this.settings.recording = { ...DEFAULT_RECORDING_SETTINGS, ...(this.settings.recording || {}) }
+    this.settings.recording = { ...DEFAULT_RECORDING_SETTINGS, ...(this.settings.recording || {}), speed: '1' }
+    writeJson(this.configFile, this.settings)
     const configuredCs2 = this.settings.CS2_EXE && path.resolve(this.data, this.settings.CS2_EXE)
     if (!configuredCs2 || !fs.existsSync(configuredCs2)) {
       const detectedCs2 = detectCs2Executable()
@@ -234,7 +253,7 @@ class PortableRuntime {
     this.env.CS2_NATIVE_DATA = this.nativePaths.data
     this.env.CS2_POV_PROFILE = path.join(this.nativePaths.data, '.pov-profile')
     await this.database('schema')
-    const jar = path.join(this.project, 'server', 'target', 'demo-show-0.0.1-SNAPSHOT.jar')
+    const jar = resolveBackendJar(this.project)
     this.backend = this.spawnLogged(path.join(this.runtime, 'java', 'bin', 'java.exe'),
       ['-jar', jar, `--server.port=${this.port}`, '--server.address=127.0.0.1'], 'backend.log', path.join(this.data, 'server'))
     return this
@@ -258,7 +277,7 @@ class PortableRuntime {
     // Java reads recording paths per job from settings.json; no service restart is needed.
     this.env[key] = value
   }
-  recordingSettings() { return { ...DEFAULT_RECORDING_SETTINGS, ...(this.settings.recording || {}) } }
+  recordingSettings() { return { ...DEFAULT_RECORDING_SETTINGS, ...(this.settings.recording || {}), speed: '1' } }
   saveRecordingSetting(key, value) {
     this.settings.recording = { ...this.recordingSettings(), [key]: value }
     writeJson(this.configFile, this.settings)
@@ -284,16 +303,19 @@ class PortableRuntime {
     return file
   }
   async installRecordingTool(key) {
-    const urls = {
-      HLAE_EXE: 'https://github.com/advancedfx/advancedfx/releases/download/v2.192.5/hlae_2_192_5.zip',
-      FFMPEG_EXE: 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip',
-    }
-    const root = path.join(this.data, 'tools', key === 'HLAE_EXE' ? 'hlae' : 'ffmpeg')
+    const sources = toolDownloads[key]?.sources
+    if (!sources) throw new Error('不支持的录制工具')
+    const toolsRoot = path.resolve(this.data, 'tools')
+    const root = path.join(toolsRoot, key === 'HLAE_EXE' ? 'hlae' : 'ffmpeg', randomUUID())
     const temporary = path.join(this.data, 'tools', `.download-${key}-${randomUUID()}`)
+    for (const directory of [root, temporary]) {
+      const relative = path.relative(toolsRoot, path.resolve(directory))
+      if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('工具安装目录无效')
+    }
     const archive = `${temporary}.zip`
     fs.mkdirSync(path.dirname(temporary), { recursive: true })
     try {
-      await downloadFile(urls[key], archive)
+      await downloadFromSources(sources, archive)
       fs.mkdirSync(temporary, { recursive: true })
       await extractZip(archive, temporary)
       const executable = findFile(temporary, key === 'HLAE_EXE' ? 'HLAE.exe' : 'ffmpeg.exe')
@@ -301,7 +323,6 @@ class PortableRuntime {
       const sourceRoot = path.dirname(executable)
       if (key === 'HLAE_EXE' && !findFile(path.dirname(executable), 'AfxHookSource2.dll')) throw new Error('HLAE 压缩包缺少 AfxHookSource2.dll')
       if (key === 'FFMPEG_EXE' && !findFile(sourceRoot, 'ffprobe.exe')) throw new Error('FFmpeg 压缩包缺少 ffprobe.exe')
-      fs.rmSync(root, { recursive: true, force: true })
       fs.mkdirSync(root, { recursive: true })
       fs.cpSync(path.dirname(executable), root, { recursive: true })
       this.settings[key] = path.relative(this.data, path.join(root, path.basename(executable)))
@@ -327,4 +348,4 @@ class PortableRuntime {
     }
   }
 }
-module.exports = { PortableRuntime, freePort, readJson, writeJson, execute, nativeDataPaths, detectCs2Executable, downloadFile }
+module.exports = { PortableRuntime, freePort, readJson, writeJson, execute, nativeDataPaths, detectCs2Executable, downloadFile, downloadFromSources }

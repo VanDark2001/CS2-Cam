@@ -1,0 +1,3 @@
+
+/* Match the transparent radar canvas with the page background. */
+.replay-stage,.replay-stage .radar-panel,.replay-stage canvas{background:#0b1112!important}

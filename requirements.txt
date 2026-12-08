@@ -1,2 +1,4 @@
-demoparser2
+# Demo parsing is provided by the Go binary, not a Python extension.
+# Only required for explicit legacy MySQL-to-SQLite migration
+pymysql
 websockets>=15,<16

@@ -61,8 +61,18 @@ class CaptureMonitor:
                     or starts[0].get('observedSteamid') != str(player['steamid'])
                     or starts[0].get('mode') != 2):
                 raise RuntimeError(f'POV identity/mode was not verified for {player["steamid"]}')
+            expected_end = min(end_tick, int(player.get('captureEndTick', end_tick)))
+            expected_reason = 'death' if expected_end < end_tick else 'round_end'
+            if expected_reason == 'death':
+                death = player.get('deathTick')
+                cameras = [event for event in events if event.get('type') == 'death_camera'
+                           and event.get('player') == index]
+                if (death is None or expected_end != int(death) + 32 or expected_end <= start_tick
+                        or len(cameras) != 1 or cameras[0].get('steamid') != str(player['steamid'])
+                        or abs(cameras[0].get('tick', -999) - int(death)) > 2):
+                    raise RuntimeError(f'Death recording interval was not verified for {player["steamid"]}')
             if (ends[0].get('steamid') != str(player['steamid'])
-                    or ends[0].get('reason') != 'round_end'
+                    or ends[0].get('reason') != expected_reason
                     or abs(starts[0].get('tick', -999) - start_tick) > 1
-                    or not end_tick <= ends[0].get('tick', -999) <= end_tick + 2):
-                raise RuntimeError(f'Full recording interval was not verified for {player["steamid"]}')
+                    or not expected_end <= ends[0].get('tick', -999) <= expected_end + 2):
+                raise RuntimeError(f'Recording interval was not verified for {player["steamid"]}')

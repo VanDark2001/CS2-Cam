@@ -10,7 +10,11 @@ const demoTimescale = Number(config.demo_timescale) > 0 ? Number(config.demo_tim
     let deadline = Date.now() + 90000, until = 0, frames = 0;
     let lastCommand = -Infinity, lastDiagnostic = -Infinity, jumped = false;
     let connection = null, sending = Promise.resolve();
-    let lastOwnView = null, deathView = null, deathSince = null;
+    let lastOwnView = null, deathView = null, deathSince = null, legacyFallback = false;
+    const warmupTicks = () => legacyFallback || config.reuse_demo === false ? 512 : 128;
+    const clipEnd = () => Math.min(config.end_tick, config.players[player].captureEndTick ?? config.end_tick);
+    const atDeath = pawn => (pawn && pawn.getHealth() <= 0)
+        || (config.players[player].deathTick != null && mirv.getDemoTick() >= config.players[player].deathTick);
 
     function report(type, extra = {}) {
         const event = {type, player, tick: mirv.getDemoTick(), ...extra};
@@ -65,12 +69,15 @@ const demoTimescale = Number(config.demo_timescale) > 0 ? Number(config.demo_tim
         mirv.exec(`spec_autodirector 0; spec_player ${target}; spec_mode ${IN_EYE}`);
         lastCommand = Date.now();
     }
-    function seek() {
+    function seek(reuse = false) {
         target = null; stableSince = null; frames = 0; jumped = false;
         lastOwnView = null; deathView = null; deathSince = null;
         lastCommand = -Infinity; lastDiagnostic = -Infinity;
-        state = 'loading'; deadline = Date.now() + 90000;
-        mirv.exec(`spec_autodirector 0; playdemo "${config.demo_path}"`);
+        state = reuse ? 'locking' : 'loading'; deadline = Date.now() + 90000;
+        if (reuse) {
+            mirv.exec(`demo_pause; demo_gototick ${Math.max(1, config.start_tick - warmupTicks())}; demo_timescale ${demoTimescale}; demo_resume`);
+            report('demo_reused');
+        } else mirv.exec(`spec_autodirector 0; playdemo "${config.demo_path}"`);
     }
     function finish(reason) {
         mirv.exec('mirv_streams record end; demo_pause');
@@ -92,7 +99,7 @@ const demoTimescale = Number(config.demo_timescale) > 0 ? Number(config.demo_tim
         const pawn = targetPawn(), view = observer();
         // Detect death before rendering, not only after FRAME_RENDER_PASS: CS2
         // can change its native observer target on the very first death frame.
-        if (state === 'recording' && pawn && pawn.getHealth() <= 0) holdDeathView();
+        if (state === 'recording' && atDeath(pawn)) holdDeathView();
         if (deathView) return {...deathView};
         if (pawn && pawn.getHealth() > 0 && correct(view)) {
             const own = e.gameView;
@@ -107,11 +114,16 @@ const demoTimescale = Number(config.demo_timescale) > 0 ? Number(config.demo_tim
             if (Date.now() >= until) { state = 'done'; mirv.exec('quit'); }
             return;
         }
-        if (Date.now() > deadline) { fail(`Timeout in ${state}`); return; }
+        if (Date.now() > deadline) {
+            if (!legacyFallback && (state === 'locking' || state === 'arming')) {
+                legacyFallback = true; report('legacy_fallback', {reason: `Timeout in ${state}`}); seek(false);
+            } else fail(`Timeout in ${state}`);
+            return;
+        }
         if (state === 'flushing') {
             if (Date.now() < until) return;
             player++;
-            if (player < config.players.length) seek();
+            if (player < config.players.length) { legacyFallback = false; seek(config.reuse_demo !== false); }
             else {
                 report('done'); state = 'done';
                 sending.then(() => mirv.exec('quit'));
@@ -124,7 +136,7 @@ const demoTimescale = Number(config.demo_timescale) > 0 ? Number(config.demo_tim
             if (++frames >= 120 && tick > 0) {
                 // Settle renderer/observer before the requested interval, then
                 // rewind to the exact start rather than omitting several seconds.
-                mirv.exec(`demo_gototick ${Math.max(1, config.start_tick - 512)}; demo_timescale ${demoTimescale}; demo_resume`);
+                mirv.exec(`demo_gototick ${Math.max(1, config.start_tick - warmupTicks())}; demo_timescale ${demoTimescale}; demo_resume`);
                 state = 'locking';
             }
             return;
@@ -157,6 +169,9 @@ const demoTimescale = Number(config.demo_timescale) > 0 ? Number(config.demo_tim
             // The isolated profile normally starts at 1x, but an explicit
             // command here prevents a stale HLAE/CS2 demo_timescale from
             // making the visible capture run faster than the authored clip.
+            // Panorama rules reset on playdemo. Reapply with the loaded HUD
+            // before recording each player's first frame.
+            mirv.exec('mirv_panorama panelStyle panelId=HudWinPanel opacity=0; mirv_endofmatch 0');
             mirv.exec(`demo_timescale ${demoTimescale}; mirv_streams record name "${config.players[player].capture_path}"; mirv_streams record start; demo_resume`);
             report('started', {steamid: String(config.players[player].steamid), target, ...view});
             state = 'recording';
@@ -165,7 +180,7 @@ const demoTimescale = Number(config.demo_timescale) > 0 ? Number(config.demo_tim
         }
         if (state === 'recording') {
             const pawn = targetPawn();
-            if (pawn && pawn.getHealth() <= 0) holdDeathView();
+            if (atDeath(pawn)) holdDeathView();
             if (state !== 'recording') return;
             const view = observer();
             if (deathView) {
@@ -180,7 +195,7 @@ const demoTimescale = Number(config.demo_timescale) > 0 ? Number(config.demo_tim
                 fail(`POV changed for ${config.players[player].steamid}: ${JSON.stringify(view)}`);
                 return;
             }
-            if (tick >= config.end_tick) finish('round_end');
+            if (tick >= clipEnd()) finish(clipEnd() < config.end_tick ? 'death' : 'round_end');
         }
     });
     mirv.connect_async(config.monitor_url).then(ws => {

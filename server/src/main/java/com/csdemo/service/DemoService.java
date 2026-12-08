@@ -255,7 +255,7 @@ public class DemoService {
     }
   }
   /**
-   * 暂存上传文件、计算 SHA-256、调用 Python 解析器，并在所有退出路径清理 Demo。
+   * 暂存上传文件、计算 SHA-256、调用 Go 解析器，并在所有退出路径清理暂存文件。
    * 死锁和锁等待属于可恢复错误，最多重试三次；单次解析最长等待十五分钟。
    */
   public synchronized Map<String,Object> upload(MultipartFile file,Long recordedAt)throws IOException,InterruptedException,SQLException{
@@ -265,9 +265,8 @@ public class DemoService {
     Path parserRoot=Path.of(System.getProperty("user.dir")).toAbsolutePath().getParent();
     if(parserRoot==null)throw new IllegalStateException("无法定位解析器目录");
     Path codeRoot=Path.of(System.getenv().getOrDefault("CS2_PROJECT_ROOT",parserRoot.toString()));
-    Path python=Path.of(System.getenv().getOrDefault("CS2_PYTHON",parserRoot.resolve(".venv312/Scripts/python.exe").toString()));
-    Path script=codeRoot.resolve("demoparser2_mysql.py");
-    if(!Files.isRegularFile(python)||!Files.isRegularFile(script))throw new IllegalStateException("Python 解析器不存在："+script);
+    Path parser=Path.of(System.getenv().getOrDefault("CS2_REPLAY_EXPORTER",codeRoot.resolve("tools/replay_positions/replay_positions"+(System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win")?".exe":"")).toString()));
+    if(!Files.isRegularFile(parser))throw new IllegalStateException("Go 解析器不存在，请先构建 tools/replay_positions："+parser);
     Path dir=parserRoot.resolve("uploads");Files.createDirectories(dir);
     Path staged=stageDemo(file,dir,lowerName.endsWith(".zip"));
     String demoHash=sha256(staged);Long duplicateId=findDuplicateMatch(demoHash,originalName);
@@ -284,7 +283,7 @@ public class DemoService {
       Path log=Files.createTempFile("csdemo-import-",".log");
       Path stage=Files.createTempFile("csdemo-stage-",".txt");
       try{
-        ProcessBuilder pb=new ProcessBuilder(python.toString(),script.toString(),target.toString());
+        ProcessBuilder pb=new ProcessBuilder(parser.toString(),"-parse","-demo",target.toString());
         pb.directory(parserRoot.toFile());pb.redirectErrorStream(true);pb.redirectOutput(log.toFile());
         Map<String,String> env=pb.environment();env.put("CS2_DATABASE",databaseRepository.databaseFile());env.put("DEMO_SHA256",demoHash);env.put("CS2_PARSE_STAGE_FILE",stage.toString());
         Process process=pb.start();boolean finished=process.waitFor(15,TimeUnit.MINUTES);
@@ -297,7 +296,7 @@ public class DemoService {
         Thread.sleep(attempt*1000L);
       }finally{Files.deleteIfExists(log);Files.deleteIfExists(stage);}
       }
-      analyticsCache.clear();replayCache.clear();refreshMatchesAsync();return Map.of("status","parsed","fileName",originalName,"demoFingerprint",demoHash,"message","解析完成，Demo 已保存到服务器，可用于回放和 POV 录制","output",output);
+      analyticsCache.clear();replayCache.clear();refreshMatchesAsync();refreshAvatarsAsync();return Map.of("status","parsed","fileName",originalName,"demoFingerprint",demoHash,"message","解析完成，Demo 已保存到服务器，可用于回放和 POV 录制","output",output);
     }finally{activeDemoHashes.remove(demoHash);Files.deleteIfExists(staged);}
   }
 
@@ -339,7 +338,7 @@ public class DemoService {
   private String saveParserFailure(String fileName,int attempt,Object exitCode,String stage,String output,Path diagnosticDir){
     long code=exitCode instanceof Number?Integer.toUnsignedLong(((Number)exitCode).intValue()):0L;
     String hex=exitCode instanceof Number?String.format(Locale.ROOT,"0x%08X",code):String.valueOf(exitCode);
-    String hint=(code==0xC0000005L||code==0xC0000374L)?"demoparser2 原生模块异常退出（非法内存访问/堆损坏）":"请结合阶段和诊断日志继续排查";
+    String hint=(code==0xC0000005L||code==0xC0000374L)?"Go 解析进程异常退出（非法内存访问/堆损坏）":"请结合阶段和诊断日志继续排查";
     String text=output==null?"":output.trim();
     if(text.length()>4000)text="…"+text.substring(text.length()-4000);
     String stamp=String.valueOf(System.currentTimeMillis());
@@ -387,7 +386,7 @@ public class DemoService {
   }
 
   /** 按 team_number 分组，仅把真实编号映射为前端展示用的 A/B 标签。 */
-  private List<Map<String,Object>> loadRoster(Connection c,long id)throws SQLException{List<Map<String,Object>> out=new ArrayList<>();Map<Integer,String> labels=new LinkedHashMap<>();try(PreparedStatement ps=c.prepareStatement("SELECT mp.steamid,p.name,mp.team_number FROM match_players mp LEFT JOIN players p ON p.steamid=mp.steamid WHERE mp.match_id=? ORDER BY mp.team_number,mp.rowid")){ps.setLong(1,id);ResultSet rs=ps.executeQuery();while(rs.next()){int tn=rs.getInt(3);labels.computeIfAbsent(tn,n->labels.isEmpty()?"A":"B");Map<String,Object> p=new LinkedHashMap<>();p.put("steamid",rs.getString(1));p.put("name",Optional.ofNullable(rs.getString(2)).orElse(rs.getString(1)));p.put("team",labels.get(tn));p.put("teamNumber",tn);p.put("kills",0);p.put("deaths",0);p.put("assists",0);p.put("kda","0-0-0");p.put("adr",0.0);p.put("hs",0.0);p.put("aim",0);p.put("rating",0.0);p.put("we",0);p.put("badges",List.of());out.add(p);}}return out;}
+  private List<Map<String,Object>> loadRoster(Connection c,long id)throws SQLException{List<Map<String,Object>> out=new ArrayList<>();Map<Integer,String> labels=new LinkedHashMap<>();try(PreparedStatement ps=c.prepareStatement("SELECT mp.steamid,COALESCE(NULLIF(TRIM(mp.display_name),''),NULLIF(TRIM(p.name),''),mp.steamid),mp.team_number FROM match_players mp LEFT JOIN players p ON p.steamid=mp.steamid WHERE mp.match_id=? ORDER BY mp.team_number,mp.rowid")){ps.setLong(1,id);ResultSet rs=ps.executeQuery();while(rs.next()){int tn=rs.getInt(3);labels.computeIfAbsent(tn,n->labels.isEmpty()?"A":"B");Map<String,Object> p=new LinkedHashMap<>();p.put("steamid",rs.getString(1));p.put("name",Optional.ofNullable(rs.getString(2)).orElse(rs.getString(1)));p.put("team",labels.get(tn));p.put("teamNumber",tn);p.put("kills",0);p.put("deaths",0);p.put("assists",0);p.put("kda","0-0-0");p.put("adr",0.0);p.put("hs",0.0);p.put("aim",0);p.put("rating",0.0);p.put("we",0);p.put("badges",List.of());out.add(p);}}return out;}
 
   /**
    * 计算有效敌方伤害。同一正式回合内，同一受害者累计最多贡献 100 点生命伤害，
@@ -542,7 +541,7 @@ public class DemoService {
         try(ResultSet rs=deaths.executeQuery()){while(rs.next())if(rs.getString(1)!=null)deadPlayers.add(rs.getString(1));}
       }
       List<Map<String,Object>> players=new ArrayList<>();
-      try(PreparedStatement roster=c.prepareStatement("SELECT p.steamid,COALESCE(mp.display_name,p.name),mp.team_number FROM match_players mp LEFT JOIN players p ON p.steamid=mp.steamid WHERE mp.match_id=? ORDER BY mp.team_number,mp.rowid")){roster.setLong(1,id);ResultSet rr=roster.executeQuery();while(rr.next()){Map<String,Object> x=new LinkedHashMap<>();String sid=rr.getString(1);x.put("steamid",sid);x.put("name",Optional.ofNullable(rr.getString(2)).orElse(sid));x.put("teamNumber",rr.getInt(3));try(PreparedStatement pos=c.prepareStatement("SELECT (SELECT pp.x FROM player_positions pp WHERE pp.match_id=? AND pp.steamid=? AND pp.tick<=? AND pp.x IS NOT NULL AND pp.y IS NOT NULL ORDER BY pp.tick DESC LIMIT 1),(SELECT pp.y FROM player_positions pp WHERE pp.match_id=? AND pp.steamid=? AND pp.tick<=? AND pp.x IS NOT NULL AND pp.y IS NOT NULL ORDER BY pp.tick DESC LIMIT 1),(SELECT pp.z FROM player_positions pp WHERE pp.match_id=? AND pp.steamid=? AND pp.tick<=? AND pp.x IS NOT NULL AND pp.y IS NOT NULL ORDER BY pp.tick DESC LIMIT 1),(SELECT pp.yaw FROM player_positions pp WHERE pp.match_id=? AND pp.steamid=? AND pp.tick<=? AND pp.x IS NOT NULL AND pp.y IS NOT NULL ORDER BY pp.tick DESC LIMIT 1),health,armor,alive,money,weapon,inventory,(SELECT COUNT(*) FROM kills k WHERE k.match_id=? AND k.attacker_steamid=? AND k.tick>=COALESCE((SELECT official_start_tick FROM matches m0 WHERE m0.id=k.match_id),0) AND k.tick<=?) AS kills,(SELECT COUNT(*) FROM kills k WHERE k.match_id=? AND k.victim_steamid=? AND k.tick>=COALESCE((SELECT official_start_tick FROM matches m0 WHERE m0.id=k.match_id),0) AND k.tick<=?) AS deaths,(SELECT COUNT(*) FROM kills k WHERE k.match_id=? AND JSON_EXTRACT(k.data_json,'$.assister_steamid')=? AND k.tick>=COALESCE((SELECT official_start_tick FROM matches m0 WHERE m0.id=k.match_id),0) AND k.tick<=?) AS assists FROM player_positions WHERE match_id=? AND steamid=? AND tick<=? ORDER BY tick DESC LIMIT 1")){pos.setLong(1,id);pos.setString(2,sid);pos.setLong(3,tick);pos.setLong(4,id);pos.setString(5,sid);pos.setLong(6,tick);pos.setLong(7,id);pos.setString(8,sid);pos.setLong(9,tick);pos.setLong(10,id);pos.setString(11,sid);pos.setLong(12,tick);pos.setLong(13,id);pos.setString(14,sid);pos.setLong(15,tick);pos.setLong(16,id);pos.setString(17,sid);pos.setLong(18,tick);pos.setLong(19,id);pos.setString(20,sid);pos.setLong(21,tick);pos.setLong(22,id);pos.setString(23,sid);pos.setLong(24,tick);ResultSet pr=pos.executeQuery();if(pr.next()){x.put("x",pr.getObject(1));x.put("y",pr.getObject(2));x.put("z",pr.getObject(3));x.put("yaw",pr.getObject(4));x.put("health",pr.getObject(5));x.put("armor",pr.getObject(6));boolean dead=deadPlayers.contains(sid)||(pr.getObject(5)!=null&&pr.getInt(5)<=0);x.put("alive",!dead);x.put("money",pr.getObject(8));x.put("weapon",pr.getObject(9));x.put("inventory",pr.getObject(10));int k=pr.getInt(11),d=pr.getInt(12),a=pr.getInt(13);x.put("kills",k);x.put("deaths",d);x.put("assists",a);x.put("kda",k+"/"+d+"/"+a);}}players.add(x);}}
+      try(PreparedStatement roster=c.prepareStatement("SELECT p.steamid,COALESCE(NULLIF(TRIM(mp.display_name),''),NULLIF(TRIM(p.name),''),mp.steamid),mp.team_number FROM match_players mp LEFT JOIN players p ON p.steamid=mp.steamid WHERE mp.match_id=? ORDER BY mp.team_number,mp.rowid")){roster.setLong(1,id);ResultSet rr=roster.executeQuery();while(rr.next()){Map<String,Object> x=new LinkedHashMap<>();String sid=rr.getString(1);x.put("steamid",sid);x.put("name",Optional.ofNullable(rr.getString(2)).orElse(sid));x.put("teamNumber",rr.getInt(3));try(PreparedStatement pos=c.prepareStatement("SELECT (SELECT pp.x FROM player_positions pp WHERE pp.match_id=? AND pp.steamid=? AND pp.tick<=? ORDER BY pp.tick DESC LIMIT 1),(SELECT pp.y FROM player_positions pp WHERE pp.match_id=? AND pp.steamid=? AND pp.tick<=? ORDER BY pp.tick DESC LIMIT 1),(SELECT pp.z FROM player_positions pp WHERE pp.match_id=? AND pp.steamid=? AND pp.tick<=? ORDER BY pp.tick DESC LIMIT 1),(SELECT pp.yaw FROM player_positions pp WHERE pp.match_id=? AND pp.steamid=? AND pp.tick<=? ORDER BY pp.tick DESC LIMIT 1),health,armor,alive,money,weapon,inventory,(SELECT COUNT(*) FROM kills k WHERE k.match_id=? AND k.attacker_steamid=? AND k.tick>=COALESCE((SELECT official_start_tick FROM matches m0 WHERE m0.id=k.match_id),0) AND k.tick<=?) AS kills,(SELECT COUNT(*) FROM kills k WHERE k.match_id=? AND k.victim_steamid=? AND k.tick>=COALESCE((SELECT official_start_tick FROM matches m0 WHERE m0.id=k.match_id),0) AND k.tick<=?) AS deaths,(SELECT COUNT(*) FROM kills k WHERE k.match_id=? AND JSON_EXTRACT(k.data_json,'$.assister_steamid')=? AND k.tick>=COALESCE((SELECT official_start_tick FROM matches m0 WHERE m0.id=k.match_id),0) AND k.tick<=?) AS assists FROM player_positions WHERE match_id=? AND steamid=? AND tick<=? ORDER BY tick DESC LIMIT 1")){pos.setLong(1,id);pos.setString(2,sid);pos.setLong(3,tick);pos.setLong(4,id);pos.setString(5,sid);pos.setLong(6,tick);pos.setLong(7,id);pos.setString(8,sid);pos.setLong(9,tick);pos.setLong(10,id);pos.setString(11,sid);pos.setLong(12,tick);pos.setLong(13,id);pos.setString(14,sid);pos.setLong(15,tick);pos.setLong(16,id);pos.setString(17,sid);pos.setLong(18,tick);pos.setLong(19,id);pos.setString(20,sid);pos.setLong(21,tick);pos.setLong(22,id);pos.setString(23,sid);pos.setLong(24,tick);ResultSet pr=pos.executeQuery();if(pr.next()){x.put("x",pr.getObject(1));x.put("y",pr.getObject(2));x.put("z",pr.getObject(3));x.put("yaw",pr.getObject(4));x.put("health",pr.getObject(5));x.put("armor",pr.getObject(6));boolean dead=deadPlayers.contains(sid)||(pr.getObject(5)!=null&&pr.getInt(5)<=0);x.put("alive",!dead);x.put("money",pr.getObject(8));x.put("weapon",pr.getObject(9));x.put("inventory",pr.getObject(10));int k=pr.getInt(11),d=pr.getInt(12),a=pr.getInt(13);x.put("kills",k);x.put("deaths",d);x.put("assists",a);x.put("kda",k+"/"+d+"/"+a);}}players.add(x);}}
        List<Map<String,Object>> events=new ArrayList<>();
        try(PreparedStatement ps=c.prepareStatement("SELECT event_name,tick,player_steamid,player_name,data_json FROM events WHERE match_id=? AND (tick BETWEEN ? AND ? OR event_name='replay_effects_ready') ORDER BY tick,id")){ps.setLong(1,id);ps.setLong(2,start);ps.setLong(3,playbackEnd==Long.MAX_VALUE?Long.MAX_VALUE:playbackEnd);ResultSet rs=ps.executeQuery();while(rs.next()){
          String eventType=rs.getString(1);
@@ -642,10 +641,15 @@ public class DemoService {
       ps.setLong(1,Long.parseLong(String.valueOf(match)));ps.setLong(2,roundEnd);
       try(ResultSet rs=ps.executeQuery()){if(rs.next()&&rs.getObject(1)!=null)captureEnd=rs.getLong(1);}
     }
+    long originalCaptureStart=captureStart;
+    captureStart=captureStartAfterTimeout(matchId,captureStart,captureEnd);
+    requested=capturePlayers(requested,matchId,captureStart,captureEnd);
     Map<String,Object> exportTask=new LinkedHashMap<>(task);
     exportTask.put("players",requested);
     exportTask.put("captureEndTick",captureEnd);
     exportTask.put("start_tick",captureStart);
+    exportTask.put("startTick",captureStart);
+    exportTask.put("originalStartTick",originalCaptureStart);
     // The replay UI keeps the transition boundary so the timeline and POV
     // include the selected round's post-win pickup window. Stop before the
     // next round's freeze phase so buy-time/loading frames are not appended.
@@ -653,12 +657,12 @@ public class DemoService {
     Path taskFile=Path.of(System.getProperty("user.dir"),".cache","pov-task-"+System.nanoTime()+".json");Files.createDirectories(taskFile.getParent());Files.writeString(taskFile,objectMapper.writeValueAsString(exportTask),StandardCharsets.UTF_8);
     Path out=Path.of(System.getProperty("user.dir"),"pov-output",String.valueOf(match),"round-"+round+"-"+System.nanoTime());Files.createDirectories(out);
     String jobId=UUID.randomUUID().toString();
-    Map<String,Object> job=new ConcurrentHashMap<>(); job.put("jobId",jobId); job.put("matchId",matchId);job.put("round",roundNumber);job.put("players",requested);job.put("status","queued"); job.put("output",out.toString()); job.put("createdAt",System.currentTimeMillis()); povJobs.put(jobId,job);
+    Map<String,Object> job=new ConcurrentHashMap<>(); job.put("jobId",jobId); job.put("matchId",matchId);job.put("round",roundNumber);job.put("startTick",captureStart);job.put("players",requested);job.put("status","queued"); job.put("output",out.toString()); job.put("createdAt",System.currentTimeMillis()); povJobs.put(jobId,job);
     Path script=Path.of(System.getenv().getOrDefault("CS2_PROJECT_ROOT",Path.of(System.getProperty("user.dir")).toAbsolutePath().getParent().toString()),"tools","pov","export_single_pov.ps1");
     CompletableFuture.runAsync(()->{
       job.put("status","recording");
       try{
-        ProcessBuilder pb=new ProcessBuilder(System.getenv().getOrDefault("CS2_POWERSHELL","powershell.exe"),"-ExecutionPolicy","Bypass","-File",script.toString(),"-Task",taskFile.toString(),"-Output",out.toString()); applyRecordingSettings(pb); pb.environment().put("CS2_DEMO",demoPath); pb.environment().put("POV_JOB_ID",jobId); pb.redirectErrorStream(true); pb.redirectOutput(out.resolve("render.log").toFile()); Process process=pb.start(); job.put("pid",process.pid()); int code=process.waitFor(); if(code!=0) throw new IllegalStateException(povFailure(out,code)); job.put("status","completed"); job.put("file",out.resolve("final.mp4").toString());
+        ProcessBuilder pb=new ProcessBuilder(System.getenv().getOrDefault("CS2_POWERSHELL","powershell.exe"),"-ExecutionPolicy","Bypass","-File",script.toString(),"-Task",taskFile.toString(),"-Output",out.toString()); applyRecordingSettings(pb); pb.environment().put("CS2_DEMO",demoPath); pb.environment().put("POV_JOB_ID",jobId); pb.redirectErrorStream(true); pb.redirectOutput(out.resolve("render.log").toFile()); Process process=pb.start(); job.put("pid",process.pid()); int code=process.waitFor(); if(code!=0) throw new IllegalStateException("POV worker exited with code "+code); job.put("status","completed"); job.put("file",out.resolve("final.mp4").toString());
         job.put("fileUrl","/api/pov/export/"+jobId+"/file");
       }catch(Exception e){job.put("status","failed");job.put("message",Optional.ofNullable(e.getMessage()).orElse(e.toString()));}
       finally{try{Files.deleteIfExists(taskFile);}catch(IOException ignored){}}
@@ -666,24 +670,53 @@ public class DemoService {
     return Map.of("status","queued","jobId",jobId,"output",out.toString());
   }
 
-  String povFailure(Path out,int code) {
-    try {
-      Path report=out.resolve("worker-error.json");
-      if(Files.isRegularFile(report)) {
-        Map<?,?> error=objectMapper.readValue(report.toFile(),Map.class);
-        if(error.get("message") instanceof String message&&!message.isBlank())return message;
-      }
-      Path log=out.resolve("render.log");
-      if(Files.isRegularFile(log))try(RandomAccessFile file=new RandomAccessFile(log.toFile(),"r")) {
-        int size=(int)Math.min(4096,file.length());byte[] tail=new byte[size];file.seek(file.length()-size);file.readFully(tail);
-        String detail=new String(tail,StandardCharsets.UTF_8).trim();
-        if(!detail.isBlank())return "POV 录制失败（退出码 "+code+"）："+detail+"。详细记录："+log;
-      }
-    }catch(IOException ignored){}
-    return "POV 录制失败（退出码 "+code+"），未收到具体诊断；请检查设置页录制组件与任务 render.log。";
+  long captureStartAfterTimeout(long matchId,long captureStart,long captureEnd) throws SQLException {
+    // Only a verified network timeout span may shorten the opening. The Go
+    // metadata retains the complete normal freeze duration after that span.
+    try(Connection c=databaseRepository.connection();PreparedStatement ps=c.prepareStatement("SELECT MAX(CAST(JSON_EXTRACT(data_json,'$.end_tick') AS INTEGER)) FROM events WHERE match_id=? AND event_name='replay_pause_skip' AND JSON_EXTRACT(data_json,'$.source')='network:CCSGameRules' AND CAST(JSON_EXTRACT(data_json,'$.start_tick') AS INTEGER)<=? AND CAST(JSON_EXTRACT(data_json,'$.end_tick') AS INTEGER)>? AND CAST(JSON_EXTRACT(data_json,'$.end_tick') AS INTEGER)<? AND CAST(JSON_EXTRACT(data_json,'$.normal_freeze_seconds') AS INTEGER) BETWEEN 1 AND 60 AND CAST(JSON_EXTRACT(data_json,'$.freeze_end_tick') AS INTEGER)-CAST(JSON_EXTRACT(data_json,'$.end_tick') AS INTEGER)=CAST(JSON_EXTRACT(data_json,'$.normal_freeze_seconds') AS INTEGER)*64")){
+      ps.setLong(1,matchId);ps.setLong(2,captureStart);ps.setLong(3,captureStart);ps.setLong(4,captureEnd);
+      try(ResultSet rs=ps.executeQuery()){if(rs.next()&&rs.getObject(1)!=null)captureStart=rs.getLong(1);}
+    }
+    return captureStart;
   }
 
   public Map<String,Object> povJob(String id){ Map<String,Object> job=povJobs.get(id); if(job==null) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"POV 任务不存在"); return Map.copyOf(job); }
+  public Map<String,Object> gameTarget(long matchId,long tick) throws SQLException {
+    if(tick<0||tick>Integer.MAX_VALUE)throw new IllegalArgumentException("无效的 Demo 时刻");
+    try(Connection c=databaseRepository.connection();PreparedStatement ps=c.prepareStatement("SELECT demo_file_path FROM matches WHERE id=?")) {
+      ps.setLong(1,matchId);
+      try(ResultSet rs=ps.executeQuery()) {
+        if(!rs.next())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"比赛不存在");
+        String file=rs.getString(1);
+        if(file==null||file.isBlank()||!Files.isRegularFile(Path.of(file)))throw new IllegalStateException("找不到本场 Demo，请重新上传后打开");
+        return Map.of("demo_path",Path.of(file).toAbsolutePath().normalize().toString(),"tick",tick);
+      }
+    }
+  }
+
+  // All clips keep the same origin. Only their verified death boundary differs.
+  List<Map<String,Object>> capturePlayers(List<?> players,long matchId,long start,long end) throws SQLException {
+    Map<String,Long> deaths=new HashMap<>();
+    try(Connection c=databaseRepository.connection();PreparedStatement ps=c.prepareStatement("SELECT victim_steamid,MIN(tick) FROM kills WHERE match_id=? AND tick>=? AND tick<? GROUP BY victim_steamid")) {
+      ps.setLong(1,matchId);ps.setLong(2,start);ps.setLong(3,end);
+      try(ResultSet rs=ps.executeQuery()){while(rs.next())deaths.put(rs.getString(1),rs.getLong(2));}
+    }
+    List<Map<String,Object>> result=new ArrayList<>();
+    for(Object raw:players) {
+      Map<String,Object> player=new LinkedHashMap<>();
+      ((Map<?,?>)raw).forEach((key,value)->player.put(String.valueOf(key),value));
+      // Ignore boundaries supplied by a saved favorite/client; SQLite owns them.
+      player.remove("deathTick");
+      Long death=deaths.get(String.valueOf(player.get("steamid")));
+      long stop=death==null?end:Math.min(end,death+32); // CS2: 64 ticks/s, 0.5s tail.
+      if(death!=null)player.put("deathTick",death);
+      player.put("captureEndTick",stop);
+      player.put("endReason",stop<end?"death":"round_end");
+      result.add(player);
+    }
+    return result;
+  }
+
   public void deletePovExport(String id) throws IOException {
     Map<String,Object> job=povJobs.remove(id); if(job==null) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"POV 任务不存在");
     Path output=Path.of(String.valueOf(job.get("output"))).toAbsolutePath().normalize();
@@ -701,7 +734,7 @@ public class DemoService {
         if(name.startsWith("round-")){int dash=name.indexOf('-',6); round=dash>0?name.substring(6,dash):name.substring(6);}
         String id="stored-"+Integer.toHexString(dir.toString().hashCode());
         Map<String,Object> job=new ConcurrentHashMap<>(); job.put("jobId",id);job.put("matchId",matchId);job.put("round",Integer.parseInt(round));job.put("status","completed");job.put("output",dir.toString());job.put("fileUrl","/api/pov/export/"+id+"/file");job.put("createdAt",Files.getLastModifiedTime(file).toMillis());
-        Path worker=dir.resolve("hlae-worker.json"); if(Files.isRegularFile(worker)){try{Map<?,?> metadata=objectMapper.readValue(worker.toFile(),Map.class);if(metadata.get("players") instanceof List<?> players)job.put("players",players);}catch(Exception ignored){}}
+        Path worker=dir.resolve("hlae-worker.json"); if(Files.isRegularFile(worker)){try{Map<?,?> metadata=objectMapper.readValue(worker.toFile(),Map.class);if(metadata.get("players") instanceof List<?> players)job.put("players",players);if(metadata.get("start_tick") instanceof Number origin)job.put("startTick",origin);}catch(Exception ignored){}}
         List<Map<String,Object>> files=new ArrayList<>(); Path players=dir.resolve("players"); if(Files.isDirectory(players)) try(var ps=Files.list(players)){for(Path pd:(Iterable<Path>)ps::iterator){Path pf=pd.resolve("final.mp4");if(Files.isRegularFile(pf)&&Files.size(pf)>0){Map<String,Object> f=new LinkedHashMap<>();f.put("name",pd.getFileName().toString());f.put("url","/api/pov/export/"+id+"/player/"+pd.getFileName().toString().replace("player_",""));files.add(f);}}} if(files.isEmpty()){Map<String,Object> f=new LinkedHashMap<>();f.put("name","final.mp4");f.put("url","/api/pov/export/"+id+"/file");files.add(f);} job.put("files",files);povJobs.put(id,job);result.add(Map.copyOf(job));
       }
     }

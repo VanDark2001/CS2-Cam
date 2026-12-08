@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { API } from '../lib/presentation'
 import { useDemoData } from './useDemoData'
+import { runParserWorkers } from '../lib/parserQueue'
 
 // Keep the store on the browser global as well as module scope. This prevents
 // a lazy route chunk and the global progress component from getting separate
@@ -20,27 +21,28 @@ function addFiles(fileList) {
   for (const file of fileList || []) {
     if (!isDemoInput(file)) continue
     const key = `${file.name}:${file.size}:${file.lastModified}`
-    if (!known.has(key)) { jobs.value.push({ id: crypto.randomUUID(), file, status: 'queued', message: '等待解析' }); known.add(key) }
+    const failed = jobs.value.find(job => job.status === 'failed' && `${job.file.name}:${job.file.size}:${job.file.lastModified}` === key)
+    if (failed) { failed.file = file; failed.status = 'queued'; failed.message = '等待重新解析' }
+    else if (!known.has(key)) { jobs.value.push({ id: crypto.randomUUID(), file, status: 'queued', message: '等待解析' }); known.add(key) }
   }
 }
 function removeJob(id) { if (!running.value) jobs.value = jobs.value.filter(job => job.id !== id) }
 async function parseJob(job) {
   // 后端在一个请求内完成上传、解析和临时文件清理，前端只维护任务状态。
   job.status = 'uploading'; job.message = '正在上传并解析'
-  const body = new FormData(); body.append('file', job.file); body.append('recordedAt', String(job.file.lastModified || 0))
   try {
+    const body = new FormData(); body.append('file', job.file); body.append('recordedAt', String(job.file.lastModified || 0))
     const response = await fetch(`${API}/demos`, { method: 'POST', body }); const result = await response.json().catch(() => ({}))
     if (!response.ok) throw Error(result.message || `HTTP ${response.status}`)
     if (result.status === 'skipped') { job.status = 'skipped'; job.message = result.message || '数据库已存在，已跳过' }
     else { job.status = 'success'; job.message = '已写入 SQLite' }
   } catch (exception) { job.status = 'failed'; job.message = exception.message || '解析失败' }
 }
-async function startBatch() {
+async function startBatch(onlyId = null) {
   if (running.value || !jobs.value.length) return
-  const pending = jobs.value.filter(job => !['success','skipped'].includes(job.status)); pending.forEach(job => { job.status = 'queued'; job.message = '等待解析' }); running.value = true
+  const pending = jobs.value.filter(job => !['success','skipped'].includes(job.status) && (typeof onlyId !== 'string' || job.id === onlyId)); pending.forEach(job => { job.status = 'queued'; job.message = '等待解析' })
   // 多个 worker 共用单调递增游标，限制并发量且保证每个任务只被领取一次。
-  let cursor = 0; const worker = async () => { while (cursor < pending.length) await parseJob(pending[cursor++]) }
-  await Promise.all(Array.from({ length: Math.min(Number(concurrency.value), pending.length) }, worker)); running.value = false
+  await runParserWorkers(pending, concurrency.value, parseJob, value => { running.value = value })
   // DemoService refreshes its match snapshot asynchronously after parsing.
   // Poll briefly so the current page sees the new match without a manual reload.
   const data = useDemoData()

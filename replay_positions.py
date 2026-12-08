@@ -74,7 +74,7 @@ def exporter():
         return binary
     directory = Path(__file__).parent / 'tools' / 'replay_positions'
     binary = directory / ('replay_positions.exe' if os.name == 'nt' else 'replay_positions')
-    sources = [directory / name for name in ('main.go', 'go.mod', 'go.sum')]
+    sources = [*directory.glob('*.go'), *[directory / name for name in ('go.mod', 'go.sum')]]
     if not binary.is_file() or any(source.stat().st_mtime > binary.stat().st_mtime for source in sources):
         go = shutil.which('go')
         if not go:

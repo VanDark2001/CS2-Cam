@@ -1,0 +1,52 @@
+
+/* Final replay frame alignment: reserve space for both side panels and the timeline. */
+.replay-stage{min-height:820px!important;height:820px!important;box-sizing:border-box;background:#0b1112!important;overflow:visible!important;padding-bottom:140px}
+.replay-stage .radar-panel{top:12px!important;width:calc(100% - 400px)!important;height:calc(100% - 170px)!important;max-width:760px!important;aspect-ratio:1/1!important;background:#0b1112!important}
+.replay-stage .team-overlay{top:12px!important;bottom:150px!important;height:auto!important;max-height:none!important;width:180px!important;box-sizing:border-box;overflow-y:auto;overflow-x:hidden}
+.replay-stage .team-left{left:12px!important}.replay-stage .team-right{right:12px!important;left:auto!important}
+.replay-stage .timeline{left:12px!important;right:12px!important;bottom:12px!important;height:112px!important;box-sizing:border-box;background:#101718!important}
+.replay-page{background:#0b1112!important}
+@media(max-width:1150px){.replay-stage{min-width:1040px!important}}
+
+/* Give the complete five-player inventory room to breathe. */
+.replay-stage{min-height:900px!important;height:900px!important;padding-bottom:150px}
+.replay-stage .radar-panel{height:730px!important;width:730px!important}
+.replay-stage .team-overlay{top:12px!important;bottom:162px!important;height:auto!important;overflow:visible!important}
+.replay-stage .team-overlay>span{min-height:86px!important;padding:9px 0!important}
+.replay-stage .inventory-row{min-height:22px!important;margin-top:7px!important}
+.replay-stage .inventory-row img{width:24px!important;height:18px!important}
+
+/* Inventory is a separate row; do not inherit the player-name ellipsis clipping. */
+.replay-stage .team-overlay>span{overflow:visible!important;white-space:normal!important}
+.replay-stage .team-overlay>span>strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.replay-stage .inventory-row{display:flex!important;overflow:visible!important;white-space:normal!important;flex-wrap:nowrap!important;min-height:24px!important;padding-bottom:2px}
+.replay-stage .inventory-row img{display:block!important;flex:0 0 24px!important}
+
+/* Keep each player card self-contained so its inventory/C4 row is never cut. */
+.replay-stage .team-overlay{height:760px!important;max-height:760px!important;overflow-y:auto!important;overflow-x:visible!important;padding-bottom:18px!important}
+.replay-stage .team-overlay>span{display:flex!important;flex:0 0 auto!important;min-height:112px!important;height:auto!important;overflow:visible!important;padding:8px 0 10px!important}
+.replay-stage .team-overlay>span>small{min-height:48px!important}
+.replay-stage .inventory-row{height:25px!important;overflow:visible!important}
+
+/* Full player cards: preserve weapon, stats, armor and every inventory row. */
+.replay-page,.replay-layout,.replay-stage{background:#0b1112!important}
+.replay-page{min-height:100vh!important}
+.replay-stage .team-overlay{height:850px!important;max-height:none!important;overflow:visible!important;background:#101617!important}
+.replay-stage .team-overlay>span{min-height:142px!important;height:142px!important;flex:0 0 142px!important;padding:10px 0 12px!important;box-sizing:border-box}
+.replay-stage .team-overlay>span>small{min-height:58px!important}
+.replay-stage .inventory-row{height:30px!important;min-height:30px!important;margin-top:8px!important;padding-top:5px!important;overflow:visible!important}
+.replay-stage .inventory-row img{width:28px!important;height:22px!important}
+
+/* Reserve a dedicated bottom slot for the player's carried inventory. */
+.replay-stage .team-overlay>span{height:178px!important;min-height:178px!important;flex-basis:178px!important;display:grid!important;grid-template-columns:1fr auto;grid-template-rows:auto auto 1fr auto;align-items:start;overflow:visible!important}
+.replay-stage .team-overlay>span>label{grid-column:1;grid-row:1 / span 2}
+.replay-stage .team-overlay>span>strong{grid-column:1;grid-row:1; margin-left:24px}
+.replay-stage .team-overlay>span>i{grid-column:2;grid-row:1}
+.replay-stage .team-overlay>span>small{grid-column:1 / -1;grid-row:2;min-height:58px!important}
+.replay-stage .team-overlay>span>.inventory-row{grid-column:1 / -1;grid-row:4;display:flex!important;height:30px!important;min-height:30px!important;visibility:visible!important;opacity:1!important}
+.similar-round-panel{position:fixed;z-index:20;top:72px;right:18px;bottom:18px;width:min(430px,calc(100vw - 36px));display:flex;flex-direction:column;gap:14px;padding:18px;background:var(--color-surface);border:1px solid var(--color-border);box-shadow:-14px 0 40px rgba(0,0,0,.25)}
+.similar-round-head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--color-border);padding-bottom:12px}.similar-round-head small{color:var(--color-brand);font-size:10px;letter-spacing:1.5px}.similar-round-head h2{margin:5px 0 4px;font:700 22px 'Barlow Condensed',sans-serif}.similar-round-head p{margin:0;color:var(--color-text-secondary);font-size:12px}
+.similar-round-filters{display:grid;grid-template-columns:1fr 1fr;gap:8px}.similar-round-filters label{display:flex;flex-direction:column;gap:5px;color:var(--color-text-secondary);font-size:11px}.similar-round-filters label:last-child{grid-column:1/-1;display:grid;grid-template-columns:auto 28px 1fr;align-items:center;gap:8px}.similar-round-filters select,.similar-round-filters input{min-width:0;background:var(--color-page-bg);border:1px solid var(--color-border);color:var(--color-text-primary);padding:7px 8px}.similar-round-filters input{padding:0;accent-color:var(--color-brand)}
+.similar-round-results{display:flex;flex-direction:column;gap:8px;overflow:auto;padding-right:3px}.similar-round-result{padding:12px;background:var(--color-page-bg);border:1px solid var(--color-border)}.similar-round-result:hover{border-color:var(--color-brand)}.similar-round-result-top{display:flex;align-items:baseline;gap:8px}.similar-round-result-top strong{font:700 18px 'Barlow Condensed',sans-serif;color:var(--color-text-primary)}.similar-round-result-top span{flex:1;color:var(--color-text-secondary);font-size:11px}.similar-round-result-top b{color:var(--color-brand);font:700 17px 'Barlow Condensed',sans-serif}.similar-round-result p{margin:8px 0 5px;color:var(--color-text-primary);font-size:12px}.similar-round-result>small{display:block;color:var(--color-text-secondary);font-size:10px;margin-bottom:10px}.similar-round-result .ef-button{width:100%;height:30px;min-height:30px}.similar-round-state{padding:24px 8px;color:var(--color-text-secondary);font-size:12px;line-height:1.6}.similar-round-state.error{color:var(--color-danger);display:flex;flex-direction:column;gap:8px}.similar-round-foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--color-border);color:var(--color-text-secondary);font-size:10px;line-height:1.5}.similar-round-trigger{width:132px!important;min-width:132px}
+:root[data-theme="light"] .similar-round-panel{box-shadow:-14px 0 40px rgba(25,32,20,.14)}
+@media(max-width:700px){.similar-round-panel{top:58px;right:8px;bottom:8px;width:calc(100vw - 16px)}.similar-round-trigger{width:auto!important;min-width:0}}

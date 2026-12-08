@@ -47,9 +47,8 @@ def run_capture(c, monitor):
     if os.environ.get('CS2_NATIVE_DATA') and os.environ.get('CS2_DATA_ROOT'):
         # HLAE's native encoder path also needs an ASCII view of the same files.
         out=pathlib.Path(os.environ['CS2_NATIVE_DATA'])/out.relative_to(pathlib.Path(os.environ['CS2_DATA_ROOT']).resolve())
-    cs2=os.environ.get('CS2_EXE','')
-    hlae=os.environ.get('HLAE_EXE','')
-    if not cs2 or not hlae: raise SystemExit('CS2/HLAE 路径未设置，请在设置页选择录制工具')
+    cs2=os.environ.get('CS2_EXE',r'D:\SteamLibrary\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe')
+    hlae=os.environ.get('HLAE_EXE',r'G:\hlae_2_192_5\HLAE.exe')
     ffmpeg = os.environ.get('FFMPEG_EXE')
     if not ffmpeg:
         raise SystemExit('FFmpeg 路径未设置，请在设置页选择 FFmpeg 后重试录制')
@@ -78,13 +77,13 @@ def run_capture(c, monitor):
     for i,p in enumerate(players):
         pdir=out/'players'/f'player_{i}'
         pdir.mkdir(parents=True,exist_ok=True)
-        enriched.append({'steamid':str(p.get('steamid','')),'name':p.get('name',''),'slot':int(p.get('slot',1)),'capture_path':str(pdir/'video').replace('\\','/')})
+        enriched.append({**p,'steamid':str(p.get('steamid','')),'name':p.get('name',''),'slot':int(p.get('slot',1)),'capture_path':str(pdir/'video').replace('\\','/')})
     runtime_script=out/'batch_capture_runtime.js'
     try:
         timescale=max(1.0,float(os.environ.get('CS2_POV_TIMESCALE','1')))
     except ValueError:
         timescale=1.0
-    runtime_script.write_text(script.read_text(encoding='utf-8').replace('__CONFIG__',json.dumps({'demo_path':demo,'players':enriched,'start_tick':int(c['start_tick']),'end_tick':int(c['end_tick']),'monitor_url':monitor.url,'demo_timescale':timescale},ensure_ascii=False)),encoding='utf-8')
+    runtime_script.write_text(script.read_text(encoding='utf-8').replace('__CONFIG__',json.dumps({'demo_path':demo,'players':enriched,'start_tick':int(c['start_tick']),'end_tick':int(c['end_tick']),'monitor_url':monitor.url,'demo_timescale':timescale,'reuse_demo':os.environ.get('CS2_POV_REUSE_DEMO','1')!='0'},ensure_ascii=False)),encoding='utf-8')
     # Disable CS2 demo prediction before loading the demo. Prediction can
     # advance the client command stream while demo_gototick/spec locking is
     # settling, which may leave the observer on the wrong player or make the

@@ -1,9 +1,8 @@
 @echo off
 setlocal EnableExtensions
-title CS2 Cam
+title CS2 Demo Show - Electron
 
 set "ROOT=%~dp0"
-cd /d "%ROOT%"
 set "SERVER=%ROOT%server"
 set "WEB=%ROOT%web"
 set "ELECTRON=%ROOT%electron"
@@ -19,7 +18,7 @@ if not defined CS2_DATABASE set "CS2_DATABASE=%ROOT%data\csdemo.sqlite3"
 if not defined BACKEND_PORT set "BACKEND_PORT=8091"
 
 echo ========================================
-echo        CS2 Cam - Electron
+echo        CS2 Demo Show - Electron
 echo ========================================
 
 if not exist "%ELECTRON%\package.json" goto :missing_project
@@ -36,12 +35,12 @@ where py >nul 2>nul
 if errorlevel 1 goto :missing_python
 
 if not exist "%ROOT%.venv312\Scripts\python.exe" (
-  echo [ERROR] .venv312 not found. Create it using the Python setup commands in README.md.
+  echo [ERROR] .venv312 not found. Run start-demo-show.bat once to create it.
   goto :failed
 )
 
 echo [1/5] Initializing SQLite schema...
-"%ROOT%.venv312\Scripts\python.exe" -c "from db_schema import bootstrap_database; bootstrap_database()"
+"%ROOT%.venv312\Scripts\python.exe" "%ROOT%init_mysql.py"
 if errorlevel 1 (
   echo [ERROR] SQLite initialization failed. Check the SQLite file path and directory write permissions.
   goto :failed

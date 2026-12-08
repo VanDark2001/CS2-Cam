@@ -6,9 +6,6 @@ HELPER=ROOT/'electron/install-update.ps1'
 
 @unittest.skipUnless(os.name=='nt','Windows portable installer')
 class InstallerTest(unittest.TestCase):
-    def setUp(self):
-        (ROOT/'.cache').mkdir(exist_ok=True)
-
     def package(self,base):
         app=base/'installed';app.mkdir();(app/'CS2 Cam.exe').write_bytes(b'old executable')
         for relative in ['data/csdemo.sqlite3','resources/project/data/settings.json']:

@@ -31,7 +31,7 @@ class SQLiteStorageTest(unittest.TestCase):
             ensure_schema(c)
             self.assertEqual(c.execute('SELECT map_name FROM matches WHERE id=22').fetchone()[0], 'de_ancient')
             with self.assertRaises(sqlite3.IntegrityError):
-                c.execute('INSERT INTO match_players(match_id,steamid) VALUES(99,?)', ('90000000000000004',))
+                c.execute('INSERT INTO match_players(match_id,steamid) VALUES(99,?)', ('76561199027916337',))
         finally:
             c.close()
 
@@ -72,8 +72,8 @@ class SQLiteStorageTest(unittest.TestCase):
         c = open_application_database()
         try:
             c.execute("INSERT INTO matches(id,map_name) VALUES(22,'de_inferno')")
-            c.execute("INSERT INTO players VALUES('90000000000000004','玩家')")
-            c.execute("INSERT INTO match_players VALUES(22,'90000000000000004',3,1200,'本场昵称')")
+            c.execute("INSERT INTO players VALUES('76561199027916337','玩家')")
+            c.execute("INSERT INTO match_players VALUES(22,'76561199027916337',3,1200,'本场昵称')")
             c.commit()
             c.execute('PRAGMA user_version=1')
             ensure_schema(c)
@@ -83,7 +83,7 @@ class SQLiteStorageTest(unittest.TestCase):
                 c.execute('INSERT INTO players(steamid) VALUES(NULL)')
             c.rollback()
             with self.assertRaises(sqlite3.IntegrityError):
-                c.execute("INSERT INTO match_players(match_id,steamid) VALUES(NULL,'90000000000000004')")
+                c.execute("INSERT INTO match_players(match_id,steamid) VALUES(NULL,'76561199027916337')")
             c.rollback()
             self.assertEqual(c.execute('PRAGMA foreign_key_check').fetchall(), [])
         finally:

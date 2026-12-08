@@ -3,10 +3,22 @@ export function eventPreviewTick(tick, startTick, endTick, tickRate = 64, leadSe
   return Math.max(Number(startTick), Math.min(Number(endTick), Number(tick) - leadSeconds * rate))
 }
 
+export function bombExplosionMarkers(events, startTick, endTick) {
+  const start=Number(startTick),end=Number(endTick),seen=new Set()
+  if(!(end>start))return []
+  return events.flatMap(event=>{
+    if(event.type!=='bomb_exploded'||event.tick==null)return []
+    const tick=Number(event.tick)
+    if(!Number.isFinite(tick)||tick<start||tick>end||seen.has(tick))return []
+    seen.add(tick)
+    return [{key:`c4-explosion-${tick}`,tick,steamid:'',global:true,kind:'bomb-explosion',lane:'middle',team:'c4',symbol:'explosion',percent:(tick-start)/(end-start)*100,label:'C4 爆炸',thrower:'回合事件'}]
+  })
+}
+
 export function playerTimelineMarkers(markers, events, steamid, startTick, endTick) {
   if (!steamid) return markers
   const sid = String(steamid), start = Number(startTick), end = Number(endTick)
-  const result = markers.filter(marker => String(marker.steamid || '') === sid)
+  const result = markers.filter(marker => marker.global === true || String(marker.steamid || '') === sid)
   if (!(end > start)) return result
   for (const [index, event] of events.entries()) {
     if (event.type !== 'player_death') continue

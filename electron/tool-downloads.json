@@ -1,0 +1,23 @@
+{
+  "HLAE_EXE": {
+    "sources": [
+      "https://github.com/advancedfx/advancedfx/releases/download/v2.192.5/hlae_2_192_5.zip",
+      { "url": "https://github.com/advancedfx/advancedfx/releases/download/v2.192.5/hlae_2_192_5.zip", "direct": true }
+    ],
+    "links": [
+      { "label": "官方下载", "url": "https://github.com/advancedfx/advancedfx/releases/download/v2.192.5/hlae_2_192_5.zip" },
+      { "label": "备用入口", "url": "https://github.com/advancedfx/advancedfx/releases" }
+    ]
+  },
+  "FFMPEG_EXE": {
+    "sources": [
+      "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+      "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip"
+    ],
+    "links": [
+      { "label": "官方下载", "url": "https://www.gyan.dev/ffmpeg/builds/" },
+      { "label": "备用下载", "url": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-github" },
+      { "label": "BtbN 下载", "url": "https://github.com/BtbN/FFmpeg-Builds/releases/latest" }
+    ]
+  }
+}

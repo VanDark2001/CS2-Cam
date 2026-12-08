@@ -11,6 +11,7 @@ export const assetUrl = path => `${import.meta.env.BASE_URL}${String(path).repla
 // 此处只负责显示名称；统计聚合和武器归一化必须在后端完成。
 const mapNames = { de_inferno: '炼狱小镇', de_mirage: '荒漠迷城', de_ancient: '远古遗迹', de_dust2: '炙热沙城Ⅱ', de_nuke: '核子危机', de_anubis: '阿努比斯', de_vertigo: '殒命大厦', de_overpass: '死亡游乐园', de_train: '列车停放站', de_cache: '死城之谜' }
 const weaponNames = {
+  c4: 'C4', planted_c4: 'C4 爆炸',
   inferno: '燃烧弹', m4a1silencer: 'm4a1s', m4a1slencer: 'm4a1s',
   m4a1_silencer: 'm4a1s', m4a1_silencer_vip: 'm4a1s', fiveseven: 'fn57',
   hegrenade: '手雷', flashbang: '闪光弹', smokegrenade: '烟雾弹',
@@ -27,7 +28,7 @@ const weaponAssets = new Set([
   'mag7', 'mp5sd', 'mp7', 'mp9', 'negev', 'nova', 'p2000', 'p250', 'p90', 'revolver',
   'sawedoff', 'scar20', 'sg556', 'ssg08', 'taser', 'tec9', 'ump45', 'usp_silencer',
   'xm1014', 'hegrenade', 'flashbang', 'smokegrenade', 'incgrenade', 'molotov', 'inferno',
-  'c4', 'defuser', 'knife', 'knife_t', 'bayonet', 'knifegg', 'melee',
+  'c4', 'planted_c4', 'defuser', 'knife', 'knife_t', 'bayonet', 'knifegg', 'melee',
   'knife_bowie', 'knife_butterfly', 'knife_canis', 'knife_cord', 'knife_css',
   'knife_falchion', 'knife_flip', 'knife_gut', 'knife_gypsy_jackknife',
   'knife_karambit', 'knife_kukri', 'knife_m9_bayonet', 'knife_outdoor',
@@ -37,6 +38,7 @@ const weaponAssets = new Set([
 ])
 
 const aliases = {
+  plantedc4: 'planted_c4', 'planted c4': 'planted_c4',
   'tec-9': 'tec9', 'tec 9': 'tec9', 'ak-47': 'ak47', 'm4a4': 'm4a1', 'mac-10': 'mac10',
   'mac 10': 'mac10', 'c4 explosive': 'c4', 'm4a1-s': 'm4a1_silencer', m4a1s: 'm4a1_silencer',
   'glock-18': 'glock', glock18: 'glock', 'usp-s': 'usp_silencer', usp: 'usp_silencer',

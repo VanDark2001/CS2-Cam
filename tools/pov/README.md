@@ -15,7 +15,7 @@
 
 ## POV 身份与视角验证
 
-`batch_capture.js` 按真实 SteamID 找到 controller，再使用数字实体索引 `spec_player <index>` 和明确的 `spec_mode 2`（CS2 第一人称），不按昵称猜测，不循环切换模式。
+正式批量录制不再加载旧的 `spec_lock.js`，避免两个事件回调争抢观战目标。`batch_capture.js` 按真实 SteamID 找到 controller，再使用数字实体索引 `spec_player <index>` 和明确的 `spec_mode 2`（CS2 第一人称），不按昵称猜测，不循环切换模式。
 
 每名玩家都会重新加载/锁定，在起点之前稳定观战，再回到指定 start tick 验证身份与模式后开录。存活时若变为第三人称或其他玩家，立即结束并使任务失败。所有人录制同一区间，死亡不截断：用 `cViewRenderSetupView` 保存最后经过本人身份验证的镜头，确认死亡后固定在本人死亡地点继续录到 end tick。切到不跟随玩家的 observer mode 4 去掉他人的武器/HUD，渲染镜头始终由脚本固定，不允许自动观战队友。这是固定死亡地点视角，不是跟随击杀者的原生击杀镜头。每位玩家重新清空死亡状态和相机覆盖。
 
@@ -35,3 +35,21 @@
 .venv312/Scripts/python.exe -m py_compile tools/pov/recording_profile.py tools/pov/hlae_wrapper.py tools/pov/capture_monitor.py
 node --test tools/pov/batch_capture.test.js
 ```
+
+配置隔离验证：原有 Steam CS2 配置和游戏安装目录 CFG 的 314 个文件校验值不变。POV 回归测试覆盖逐人切换、明确第一人称、错误目标/第三人称中止、死亡后录满、下名玩家重置镜头、区间/音视频时长验证和旧短片同步。不同平台/版本 Demo 仍需要对应的真实录制验收，不能把某一场的验证推广为全 Demo 兼容。
+
+2026-10-08 真实验收：`超长加时.dem` 第 37 回合，五名玩家分别从 tick 244999 导出三秒片段，五人 SteamID/mode=2 均正确，五张视频帧 HUD/第一人称一致，音视频合并成功。独立死亡测试从 246827 开录，到 247020 确认死亡结束，未继续切队友。输出在 `.cache/pov-lock-five-confirm/` 与 `.cache/pov-death-check/`，没有替换用户的旧视频。
+
+2026-10-08 整回合追加验收：第 1 回合从 1178 到 6084，Tw1st_zZ、不会道具就丢给我、幻想成为责任神均为 1920×1080 / 60fps 含音频视频，分别 76.661 / 76.696 / 76.661 秒。后两人在 2025 / 3294 死亡后保留本人死亡地点，仍录到共同 end tick（最多一 tick 误差），死亡后画面已检查。输出 `.cache/pov-full-round-check/`，旧视频未覆盖。浏览器验收旧的 76.66 / 13.22 / 39.88 秒 POV：同时从零点开播，短片结束后长片/回合时钟继续，拖回开头重播正常。
+
+另补录截图中第三名 oinq，区间同为 1178–6084，死亡 tick 3731，实际时长 76.661 秒；在 `.cache/pov-full-round-oinq/`，FFprobe 发布前视频/音频时长校验通过，第 65 秒画面仍固定于本人死亡地点。22 项 Python、13 项 Node 测试和前端构建通过。
+
+`render_single_pov.py` 是早期替代入口，不是当前正式录制链路，也不承诺采用上述隔离配置。
+
+
+## 2026-10-27 已验证录制优化
+
+- 同一次加载 Demo 后，后续玩家直接回跳到预加载起点，重新校验 SteamID、第一人称和精确开录 tick；默认预加载从 512 tick（8 秒）缩短到 128 tick（2 秒）。加载/锁定校验保持；快速锁定超时会回退到旧的 playdemo + 512 tick 路径。`CS2_POV_REUSE_DEMO=0` 可完整使用旧的逐人加载方式。
+- Cache 第 3 回合五人连续录制 13119–13311：仅首次 playdemo，后四人 demo_reused，五个完整 3 秒音视频均通过身份、时段及 FFprobe 验证。第 4 回合跳过暂停后的 23317 起点再录两人也通过同样验证，输出仅在本机忽略目录 work/capture-optimization，不替换用户原视频。
+- 后端只接受 Go 网络暂停元数据，将开录起点移到冻结结束 tick 减真实正常购买时长，完整保留购买阶段。记录 actual startTick；前端按每个视频自己的起点同步，历史视频仍使用旧回合起点。未确认的暂停不会按猜测裁剪，录制输出失败仍拒绝发布。
+- 已有视频不重写；缩短暂停只影响新录制。暂停补采不更改比分、击杀、伤害、位置、收藏和原有视频。

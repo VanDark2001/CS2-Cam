@@ -1,13 +1,14 @@
 {
   "name": "cs2-cam-desktop",
-  "version": "0.1.2",
+  "version": "0.1.6",
   "description": "CS2 Cam 本地比赛分析与 POV 回放",
   "main": "main.cjs",
   "private": true,
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder",
-    "portable": "../.venv312/Scripts/python.exe ../tools/build_portable.py"
+    "portable": "../.venv312/Scripts/python.exe ../tools/build_portable.py",
+    "portable:refresh": "../.venv312/Scripts/python.exe ../tools/refresh_portable.py"
   },
   "devDependencies": {
     "electron": "^38.2.0",
@@ -22,6 +23,10 @@
     },
     "files": [
       "main.cjs",
+      "open-in-game.cjs",
+      "window-size.cjs",
+      "tool-downloads.json",
+      "settings-actions.cjs",
       "preload.cjs",
       "portable-runtime.cjs",
       "backend-build.cjs",
@@ -43,22 +48,6 @@
       {
         "from": "../web/dist",
         "to": "project/web/dist"
-      },
-      {
-        "from": "../flash_blinds.py",
-        "to": "project/flash_blinds.py"
-      },
-      {
-        "from": "../demoparser2_mysql.py",
-        "to": "project/demoparser2_mysql.py"
-      },
-      {
-        "from": "../replay_effects.py",
-        "to": "project/replay_effects.py"
-      },
-      {
-        "from": "../replay_positions.py",
-        "to": "project/replay_positions.py"
       },
       {
         "from": "../db_schema.py",

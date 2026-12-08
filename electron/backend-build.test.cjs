@@ -49,3 +49,16 @@ test('missing, malformed, deleted or escaping markers fall back to the packaged 
   fs.writeFileSync(marker, JSON.stringify({ jar: '../outside.jar' }))
   assert.equal(resolveBackendJar(root), fallback)
 })
+
+test('staged portable hotfix applies to its base and yields to a later full release',t=>{
+  const root=fixture(t),fallback=path.join(root,'server','target','demo-show-0.0.1-SNAPSHOT.jar')
+  fs.mkdirSync(path.dirname(fallback),{recursive:true});fs.writeFileSync(fallback,'old release')
+  const jar=buildBackend(root,successfulBuild)
+  const marker=path.join(root,'server','.cache','electron-backend.json')
+  const record=JSON.parse(fs.readFileSync(marker,'utf8'))
+  record.baseSha256=require('node:crypto').createHash('sha256').update(fs.readFileSync(fallback)).digest('hex')
+  fs.writeFileSync(marker,JSON.stringify(record))
+  assert.equal(resolveBackendJar(root),jar)
+  fs.writeFileSync(fallback,'future release')
+  assert.equal(resolveBackendJar(root),fallback)
+})

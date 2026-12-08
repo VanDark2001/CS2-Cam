@@ -1,8 +1,17 @@
 <!-- 全局页头：提供主要业务页面导航和 Demo 解析入口。 -->
 <script setup>
+import { onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import EndfieldIcon from './EndfieldIcon.vue'
 const route = useRoute()
+const theme = ref(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark')
+function toggleTheme() {
+  theme.value = theme.value === 'light' ? 'dark' : 'light'
+  document.documentElement.dataset.theme = theme.value
+  localStorage.setItem('cs2-theme', theme.value)
+  Promise.resolve(window.csdemoDesktop?.setTheme?.(theme.value)).catch(() => {})
+}
+onMounted(() => { Promise.resolve(window.csdemoDesktop?.setTheme?.(theme.value)).catch(() => {}) })
 const navigation = [
   { to: '/matches', icon: 'matches', label: '比赛', names: ['matches'] },
   { to: '/replay', icon: 'replay', label: '2D 回放', names: ['replay'] },
@@ -25,7 +34,7 @@ const navigation = [
         <EndfieldIcon :name="item.icon" />{{ item.label }}
       </RouterLink>
     </nav>
-    <div class="header-meta"><span>LIVE / LOCAL DATA</span><RouterLink class="upload ef-button ef-button--primary" to="/parser"><EndfieldIcon name="upload" size="14" />解析 Demo</RouterLink></div>
+    <div class="header-meta"><span>LIVE / LOCAL DATA</span><button class="theme-switch" type="button" :aria-label="theme==='light' ? '切换深色模式' : '切换浅色模式'" :title="theme==='light' ? '深色模式' : '浅色模式'" @click="toggleTheme">{{ theme==='light' ? '☾' : '☼' }}</button><RouterLink class="upload ef-button ef-button--primary" to="/parser"><EndfieldIcon name="upload" size="14" />解析 Demo</RouterLink></div>
   </header>
 </template>
 

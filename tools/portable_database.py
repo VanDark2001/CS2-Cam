@@ -18,7 +18,7 @@ def main():
         if database_path() != root / 'csdemo.sqlite3':
             raise RuntimeError('Database is not owned by this portable app')
         if (root / 'mysql').exists() and not database_path().exists():
-            raise RuntimeError('旧 MySQL 数据已保留。当前版本只支持 SQLite，请从原版本导出比赛包后导入，或重新解析 Demo。')
+            raise RuntimeError('旧 MySQL 数据已保留。请先使用 migrate_mysql_to_sqlite.py 迁移到 data/csdemo.sqlite3。')
         bootstrap_database()
         relocate_demos()
     elif args.action == 'ready':

@@ -1,10 +1,11 @@
 <!-- 全局统计页：展示比赛、回合、击杀、高光和排行榜等汇总指标。 -->
 <script setup>
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import BaseChart from '../components/BaseChart.vue'
 import PlayerAvatar from '../components/PlayerAvatar.vue'
 import { useDemoData } from '../composables/useDemoData'
 import { mapName } from '../lib/presentation'
+import { mapIconColors } from '../lib/mapIconColor'
 import { axisStyle, tooltipStyle } from '../lib/echarts'
 
 const { globalPlayers, globalMaps, globalSummary, loading, portalLoading, error, load, loadAllAnalytics } = useDemoData()
@@ -26,11 +27,14 @@ const playerOption = computed(() => {
   }
 })
 
+// 地图分布按各地图图标的主色着色，图标缺失或提取失败时回退到固定色板。
+const mapColors = ref({})
+watch(globalMaps, async rows => { mapColors.value = await mapIconColors((rows || []).map(item => item.map)) }, { immediate: true })
 const mapOption = computed(() => ({
   color: ['#c6ca4c', '#4c8de8', '#f4c65d', '#f06b78', '#8f71e8', '#55b7c8'],
   tooltip: { ...tooltipStyle, trigger: 'item', formatter: '{b}<br/>比赛：{c} 场（{d}%）' },
   legend: { bottom: 4, textStyle: { color: '#899397' } },
-  series: [{ type: 'pie', radius: ['45%', '68%'], center: ['50%', '44%'], label: { color: '#b9c1c4', formatter: '{b}\n{c}场' }, data: globalMaps.value.map(item => ({ name: mapName(item.map), value: item.matches })) }]
+  series: [{ type: 'pie', radius: ['45%', '68%'], center: ['50%', '44%'], label: { color: '#b9c1c4', formatter: '{b}\n{c}场' }, data: globalMaps.value.map(item => ({ name: mapName(item.map), value: item.matches, itemStyle: mapColors.value[String(item.map).toLowerCase()] ? { color: mapColors.value[String(item.map).toLowerCase()] } : undefined })) }]
 }))
 </script>
 
