@@ -4,6 +4,8 @@ go 1.24.0
 
 require modernc.org/sqlite v1.36.3
 
+require github.com/markus-wa/ice-cipher-go v0.0.0-20230901094113-348096939ba7 // indirect
+
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/golang/geo v0.0.0-20230421003525-6adc56603217 // indirect
@@ -26,3 +28,5 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.8.2 // indirect
 )
+
+replace github.com/markus-wa/demoinfocs-golang/v5 => ./_deps/demoinfocs-v530
