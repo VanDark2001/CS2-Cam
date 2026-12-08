@@ -1,4 +1,4 @@
-# CS2 Cam 0.1.5
+# CS2 Cam 0.1.6
 
 下载 Windows x64 ZIP，完整解压到一个可写目录，运行 `CS2 Cam.exe`。
 软件附带 Java/Python 运行环境，无需自行安装。首次启动初始化空数据库。
